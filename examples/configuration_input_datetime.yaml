@@ -1,0 +1,34 @@
+# Loaded by configuration.yaml via:  input_datetime: !include configuration_input_datetime.yaml
+# Do NOT add an "input_datetime:" line in this file.
+# Each thermostat's own switch times. Run script.climate_seed_schedule once after creating them.
+
+climate_living_room_day_start:
+  name: Climate – Living Room Day starts
+  has_date: false
+  has_time: true
+  icon: mdi:weather-sunny
+climate_living_room_night_start:
+  name: Climate – Living Room Night starts
+  has_date: false
+  has_time: true
+  icon: mdi:weather-night
+climate_bedroom_day_start:
+  name: Climate – Bedroom Day starts
+  has_date: false
+  has_time: true
+  icon: mdi:weather-sunny
+climate_bedroom_night_start:
+  name: Climate – Bedroom Night starts
+  has_date: false
+  has_time: true
+  icon: mdi:weather-night
+climate_basement_day_start:
+  name: Climate – Basement Day starts
+  has_date: false
+  has_time: true
+  icon: mdi:weather-sunny
+climate_basement_night_start:
+  name: Climate – Basement Night starts
+  has_date: false
+  has_time: true
+  icon: mdi:weather-night

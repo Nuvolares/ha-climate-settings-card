@@ -1,0 +1,15 @@
+# Dashboard: Edit dashboard → Add card → Manual → paste.
+type: custom:climate-settings-card
+guest_mode: input_boolean.guest_mode
+apply_script: script.climate_apply_comfort
+rooms:
+  - id: living_room
+    name: Living Room
+    short: Living
+    climate: climate.living_room_thermostat
+  - id: bedroom
+    name: Bedroom
+    climate: climate.bedroom_thermostat
+  - id: basement
+    name: Basement
+    climate: climate.basement_thermostat

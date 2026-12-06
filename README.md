@@ -1,0 +1,90 @@
+# Climate Settings Card
+
+A small tile for your Home Assistant dashboard. Tap it and a popup opens where you set, for each thermostat:
+
+- the default **Heat to** / **Cool to** temperatures for **Day**, **Night** and **Guest Night**
+- when its **Day starts** and when its **Night starts**
+
+You can **link** thermostats, for example Bedroom + Basement. Linked thermostats share one row, and every change goes to all of them. Unlink them any time to set them separately again.
+
+The card only edits Home Assistant helpers. A script (example included) applies them to the thermostats, and an automation runs that script at the right times.
+
+## Features
+
+- **Tile:** the profile in use now, Guest Mode, and the current temperature in each room. The icon turns orange while heating and blue while cooling.
+- **Popup:**
+  - Tabs for Day, Night, Guest Night and Schedule. A dot marks the profile in use now, and each row shows "now" when that thermostat is on the selected profile.
+  - +/- steppers. Values are saved shortly after your last tap, and Heat to always stays `min_gap` degrees below Cool to.
+  - Schedule tab with a time field per thermostat for "Day starts" and "Night starts".
+  - Guest Mode toggle and an "Apply now" button.
+  - On phones the popup opens as a bottom sheet.
+- **Linking:** the 🔗 button shows checkboxes. Pick two or more thermostats and press "Link selected". The first one's temperatures and times are copied to the others. The links are stored in a text helper, so every device sees the same thing.
+- Follows your HA theme (light/dark). The card version is shown in the corner.
+
+## Helpers it uses
+
+| What | Helper (default name) |
+|---|---|
+| Temperatures | `input_number.climate_{profile}_{room}_low` / `_high` (profile = `day`, `night`, `guest`) |
+| Switch times | `input_datetime.climate_{room}_day_start` / `_night_start` (time only) |
+| Links | `input_text.climate_links` (e.g. `bedroom+basement`) |
+
+`{room}` is the room id, e.g. `living_room`. The name patterns can be changed with `entity_pattern`, `time_pattern` and `links_entity`.
+
+The `examples/` folder has the helper YAML, the apply script and the card config.
+
+## Install
+
+### HACS (custom repository)
+
+1. HACS → ⋮ → **Custom repositories** → add this repo's URL, type **Dashboard**.
+2. Install **Climate Settings Card** and reload the browser.
+
+### Manual
+
+1. Copy `climate-settings-card.js` to `/config/www/`.
+2. Settings → Dashboards → ⋮ → **Resources** → add `/local/climate-settings-card.js` as a **JavaScript module**.
+3. Reload the browser.
+
+## Configuration
+
+```yaml
+type: custom:climate-settings-card
+guest_mode: input_boolean.guest_mode
+apply_script: script.climate_apply_comfort
+rooms:
+  - id: living_room
+    name: Living Room
+    short: Living          # shorter name for the tile (optional)
+    climate: climate.living_room_thermostat
+  - id: bedroom
+    climate: climate.bedroom_thermostat
+  - id: basement
+    climate: climate.basement_thermostat
+```
+
+Without `rooms`, the card finds rooms from the helper names (`input_number.climate_day_*_low`) and looks for `climate.{room}_thermostat`.
+
+| Option | Default | |
+|---|---|---|
+| `title` | `Climate Settings` | |
+| `icon` | `mdi:home-thermometer-outline` | |
+| `display` | `tile` | `tile` = tile + popup, `full` = everything in the card |
+| `guest_mode` | – | `input_boolean` shown as the Guests chip |
+| `apply_script` | – | Script run by "Apply now" |
+| `links_entity` | `input_text.climate_links` | Linking is hidden if this helper doesn't exist |
+| `rooms` | found from helpers | `id`, `name`, `short`, `climate` |
+| `profiles` | day, night, guest | `id`, `name`, `icon` |
+| `min_gap` | `2` | Minimum degrees between Heat to and Cool to |
+| `show_current` | `true` | Show each room's current temperature |
+| `entity_pattern` | `input_number.climate_{profile}_{room}_{bound}` | |
+| `time_pattern` | `input_datetime.climate_{room}_{edge}` | |
+| `schedule` | `day_start: "06:00"`, `night_start: "20:00"` | Used when a thermostat has no time helpers |
+
+## How the profile is chosen
+
+For each thermostat: between its *Day starts* and *Night starts* it's on **Day**. Otherwise it's on **Night**, or **Guest Night** while Guest Mode is on. The example script `examples/scripts.yaml` uses the same rule.
+
+## Development
+
+No build step: `climate-settings-card.js` is a plain ES module. `npm test` runs the syntax check and the unit tests (`node --test`).

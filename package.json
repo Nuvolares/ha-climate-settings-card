@@ -1,0 +1,9 @@
+{
+  "name": "climate-settings-card",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --check climate-settings-card.js && node --test"
+  }
+}

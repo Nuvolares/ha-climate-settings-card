@@ -1,0 +1,88 @@
+climate_apply_comfort:
+  alias: Climate – Apply Comfort Temperatures
+  description: >-
+    Sets every thermostat to its Day / Night / Guest Night temperatures
+    (input_number.climate_*), using that thermostat's own Day starts / Night starts
+    times (input_datetime.climate_*). Guest Night replaces Night while Guest Mode is on.
+  icon: mdi:thermostat-auto
+  mode: restart
+  sequence:
+  - variables:
+      guest: "{{ is_state('input_boolean.guest_mode', 'on') }}"
+      t: "{{ now().strftime('%H:%M') }}"
+  - repeat:
+      for_each:
+      - room: living_room
+        climate: climate.living_room_thermostat
+      - room: bedroom
+        climate: climate.bedroom_thermostat
+      - room: basement
+        climate: climate.basement_thermostat
+      sequence:
+      - variables:
+          ds_raw: "{{ states('input_datetime.climate_' ~ repeat.item.room ~ '_day_start')[:5] }}"
+          ns_raw: "{{ states('input_datetime.climate_' ~ repeat.item.room ~ '_night_start')[:5] }}"
+          valid: "{{ ':' in ds_raw and ':' in ns_raw and ds_raw | length == 5 and ns_raw | length == 5 and ds_raw != ns_raw }}"
+          ds: "{{ ds_raw if valid else '06:00' }}"
+          ns: "{{ ns_raw if valid else '20:00' }}"
+          is_day: >-
+            {% if ds < ns %}{{ t >= ds and t < ns }}{% else %}{{ t >= ds or t < ns }}{% endif %}
+          profile: "{{ 'day' if is_day else ('guest' if guest else 'night') }}"
+      - action: climate.set_temperature
+        continue_on_error: true
+        target:
+          entity_id: "{{ repeat.item.climate }}"
+        data:
+          hvac_mode: heat_cool
+          target_temp_low: "{{ states('input_number.climate_' ~ profile ~ '_' ~ repeat.item.room ~ '_low') | float(68) }}"
+          target_temp_high: "{{ states('input_number.climate_' ~ profile ~ '_' ~ repeat.item.room ~ '_high') | float(76) }}"
+climate_seed_defaults:
+  alias: Climate – Reset Temperatures to Defaults
+  icon: mdi:numeric
+  mode: single
+  sequence:
+  - repeat:
+      for_each:
+      - {id: input_number.climate_day_living_room_low, value: 68}
+      - {id: input_number.climate_day_living_room_high, value: 76}
+      - {id: input_number.climate_day_bedroom_low, value: 68}
+      - {id: input_number.climate_day_bedroom_high, value: 76}
+      - {id: input_number.climate_day_basement_low, value: 68}
+      - {id: input_number.climate_day_basement_high, value: 76}
+      - {id: input_number.climate_night_living_room_low, value: 65}
+      - {id: input_number.climate_night_living_room_high, value: 80}
+      - {id: input_number.climate_night_bedroom_low, value: 65}
+      - {id: input_number.climate_night_bedroom_high, value: 74}
+      - {id: input_number.climate_night_basement_low, value: 65}
+      - {id: input_number.climate_night_basement_high, value: 80}
+      - {id: input_number.climate_guest_living_room_low, value: 65}
+      - {id: input_number.climate_guest_living_room_high, value: 74}
+      - {id: input_number.climate_guest_bedroom_low, value: 65}
+      - {id: input_number.climate_guest_bedroom_high, value: 74}
+      - {id: input_number.climate_guest_basement_low, value: 65}
+      - {id: input_number.climate_guest_basement_high, value: 80}
+      sequence:
+      - action: input_number.set_value
+        target:
+          entity_id: "{{ repeat.item.id }}"
+        data:
+          value: "{{ repeat.item.value }}"
+climate_seed_schedule:
+  alias: Climate – Set Schedule Times (run once)
+  icon: mdi:clock-outline
+  mode: single
+  sequence:
+  - repeat:
+      for_each:
+      - {id: input_datetime.climate_living_room_day_start, time: "06:00:00"}
+      - {id: input_datetime.climate_living_room_night_start, time: "22:00:00"}
+      - {id: input_datetime.climate_bedroom_day_start, time: "06:00:00"}
+      - {id: input_datetime.climate_bedroom_night_start, time: "20:00:00"}
+      - {id: input_datetime.climate_basement_day_start, time: "06:00:00"}
+      - {id: input_datetime.climate_basement_night_start, time: "20:00:00"}
+      sequence:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: "{{ repeat.item.id }}"
+        data:
+          time: "{{ repeat.item.time }}"

@@ -1,0 +1,8 @@
+# Loaded by configuration.yaml via:  input_text: !include configuration_input_text.yaml
+# Do NOT add an "input_text:" line in this file.
+# Which thermostats are linked, e.g. "bedroom+basement". The card writes it; leave it empty to start.
+
+climate_links:
+  name: Climate – Linked thermostats
+  max: 255
+  icon: mdi:link-variant

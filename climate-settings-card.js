@@ -1,0 +1,983 @@
+/*
+ * Climate Settings Card
+ * A small tile for the dashboard. Tap it and a popup opens where you set, per
+ * thermostat:
+ *   - default "Heat to" / "Cool to" temperatures per profile (Day, Night, Guest Night)
+ *   - when Day starts and when Night starts
+ * Thermostats can be linked so they are edited together. Everything lives in
+ * Home Assistant helpers; an automation/script applies it to the thermostats.
+ *
+ * Helper names (patterns can be changed in the card config):
+ *   input_number.climate_{profile}_{room}_{bound}   bound = low | high
+ *   input_datetime.climate_{room}_{edge}            edge  = day_start | night_start
+ *   input_text.climate_links                        e.g. "bedroom+basement"
+ */
+
+const VERSION = "0.1.0";
+const CARD = "climate-settings-card";
+
+export const DEFAULT_PATTERN = "input_number.climate_{profile}_{room}_{bound}";
+export const DEFAULT_TIME_PATTERN = "input_datetime.climate_{room}_{edge}";
+export const DEFAULT_PROFILES = [
+  { id: "day", name: "Day", icon: "mdi:white-balance-sunny" },
+  { id: "night", name: "Night", icon: "mdi:weather-night" },
+  { id: "guest", name: "Guest Night", icon: "mdi:account-multiple" },
+];
+const SCHEDULE_TAB = { id: "schedule", name: "Schedule", icon: "mdi:clock-outline" };
+const DEFAULTS = {
+  title: "Climate Settings",
+  icon: "mdi:home-thermometer-outline",
+  display: "tile",
+  entity_pattern: DEFAULT_PATTERN,
+  time_pattern: DEFAULT_TIME_PATTERN,
+  links_entity: "input_text.climate_links",
+  min_gap: 2,
+  show_current: true,
+  schedule: { day_start: "06:00", night_start: "20:00" }, // used when a thermostat has no time helpers
+};
+const SAVE_DELAY = 900; // ms after the last tap before a temperature is saved
+
+/* ------------------------------------------------------------------ */
+/* Helpers (exported for tests)                                       */
+/* ------------------------------------------------------------------ */
+
+export function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+export function entityFor(pattern, profile, room, bound) {
+  return pattern.replaceAll("{profile}", profile).replaceAll("{room}", room).replaceAll("{bound}", bound);
+}
+
+export function timeEntity(pattern, room, edge) {
+  return pattern.replaceAll("{room}", room).replaceAll("{edge}", edge);
+}
+
+export function titleCase(id) {
+  return String(id)
+    .split("_")
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
+/** "6:0" / "06:00:00" → "06:00". */
+export function hhmm(t) {
+  const [h = "0", m = "0"] = String(t ?? "").split(":");
+  return `${String(parseInt(h, 10) || 0).padStart(2, "0")}:${String(parseInt(m, 10) || 0).padStart(2, "0")}`;
+}
+
+/** A time helper's state as "HH:MM", or null when it isn't a time. */
+export function timeOf(state) {
+  return /^\d{1,2}:\d{2}/.test(String(state ?? "")) ? hhmm(state) : null;
+}
+
+/** Wall-clock time "HH:MM" in Home Assistant's time zone (falls back to the browser's). */
+export function clock(date, timeZone) {
+  const opts = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+  try {
+    return hhmm(new Intl.DateTimeFormat("en-GB", { ...opts, timeZone }).format(date));
+  } catch {
+    return hhmm(new Intl.DateTimeFormat("en-GB", opts).format(date));
+  }
+}
+
+const inRange = (t, a, b) => (a <= b ? t >= a && t < b : t >= a || t < b);
+
+/** Profile a thermostat is on at time t: Day between its start times, otherwise Night or Guest Night. */
+export function activeProfile(t, guest, dayStart, nightStart) {
+  const ds = hhmm(dayStart);
+  const ns = hhmm(nightStart);
+  if (ds !== ns && inRange(t, ds, ns)) return "day";
+  return guest ? "guest" : "night";
+}
+
+/** "bedroom+basement,office+gym" → [["bedroom","basement"],["office","gym"]] (only known rooms, each room once). */
+export function parseLinks(text, roomIds) {
+  const known = new Set(roomIds);
+  const used = new Set();
+  const groups = [];
+  for (const part of String(text ?? "").split(",")) {
+    const g = [...new Set(part.split("+").map((s) => s.trim()))].filter((id) => known.has(id) && !used.has(id));
+    if (g.length < 2) continue;
+    g.forEach((id) => used.add(id));
+    groups.push(g);
+  }
+  return groups;
+}
+
+export function formatLinks(groups) {
+  return groups
+    .filter((g) => g.length >= 2)
+    .map((g) => g.join("+"))
+    .join(",");
+}
+
+/** Rows to show: each linked group once (at its first member's position), then single rooms, in room order. */
+export function buildUnits(roomIds, groups) {
+  const byRoom = new Map();
+  groups.forEach((g) => g.forEach((id) => byRoom.set(id, g)));
+  const units = [];
+  const seen = new Set();
+  for (const id of roomIds) {
+    if (seen.has(id)) continue;
+    const g = byRoom.get(id);
+    const unit = g ? roomIds.filter((r) => g.includes(r)) : [id];
+    unit.forEach((r) => seen.add(r));
+    units.push(unit);
+  }
+  return units;
+}
+
+/** Rooms found from the helper names, used when `rooms` isn't configured. */
+export function discoverRooms(states, pattern, profiles) {
+  const first = profiles[0]?.id;
+  if (!first) return [];
+  const [pre, post] = entityFor(pattern, first, "\u0000", "low").split("\u0000");
+  const rooms = [];
+  for (const id of Object.keys(states).sort()) {
+    if (!id.startsWith(pre) || !id.endsWith(post) || id.length <= pre.length + post.length) continue;
+    const room = id.slice(pre.length, id.length - post.length);
+    const climate = [`climate.${room}_thermostat`, `climate.${room}`].find((c) => states[c]);
+    rooms.push({ id: room, name: titleCase(room), climate });
+  }
+  return rooms;
+}
+
+export function normalizeConfig(config) {
+  if (!config || typeof config !== "object") throw new Error("Invalid configuration");
+  if (config.rooms != null && !Array.isArray(config.rooms)) throw new Error("'rooms' must be a list");
+  if (config.profiles != null && !Array.isArray(config.profiles)) throw new Error("'profiles' must be a list");
+  if (config.display != null && !["tile", "full"].includes(config.display)) throw new Error("'display' must be tile or full");
+  const rooms = config.rooms?.map((r, i) => {
+    const room = typeof r === "string" ? { id: r } : { ...r };
+    if (!room.id) throw new Error(`rooms[${i}] needs an 'id' (the room part of the helper names, e.g. living_room)`);
+    return { name: titleCase(room.id), ...room };
+  });
+  const profiles = (config.profiles || DEFAULT_PROFILES).map((p, i) => {
+    const prof = typeof p === "string" ? { id: p } : { ...p };
+    if (!prof.id) throw new Error(`profiles[${i}] needs an 'id'`);
+    if (prof.id === SCHEDULE_TAB.id) throw new Error("'schedule' can't be used as a profile id");
+    const known = DEFAULT_PROFILES.find((d) => d.id === prof.id);
+    return { name: known?.name || titleCase(prof.id), icon: known?.icon || "mdi:thermostat", ...prof };
+  });
+  if (!profiles.length) throw new Error("'profiles' is empty");
+  return {
+    ...DEFAULTS,
+    ...config,
+    schedule: { ...DEFAULTS.schedule, ...(config.schedule || {}) },
+    min_gap: Math.max(0, Number(config.min_gap ?? DEFAULTS.min_gap) || 0),
+    rooms,
+    profiles,
+  };
+}
+
+const num = (v, d) => {
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+const roundTo = (v, step) => Math.round(v / step) * step;
+const decimals = (step) => (String(step).split(".")[1] || "").length;
+
+/* ------------------------------------------------------------------ */
+/* Styles                                                             */
+/* ------------------------------------------------------------------ */
+
+const CSS = `
+:host {
+  --cd-heat: var(--state-climate-heat-color, #ff8100);
+  --cd-cool: var(--state-climate-cool-color, #2b9af9);
+  --cd-muted: var(--secondary-text-color);
+  --cd-line: var(--divider-color, rgba(127,127,127,.2));
+  --cd-soft: color-mix(in srgb, var(--primary-text-color) 7%, transparent);
+  --cd-card: var(--ha-card-background, var(--card-background-color, #fff));
+}
+ha-card { position: relative; overflow: hidden; container-type: inline-size; }
+ha-card.full { padding: 10px 12px 8px; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+/* tile */
+.tile { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 10px 12px; text-align: left; box-sizing: border-box; }
+.tile:hover { background: var(--cd-soft); }
+.ti { --tc: var(--primary-color); width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none;
+  background: color-mix(in srgb, var(--tc) 18%, transparent); color: var(--tc); }
+.ti.heating { --tc: var(--cd-heat); }
+.ti.cooling { --tc: var(--cd-cool); }
+.ti ha-icon { --mdc-icon-size: 22px; }
+.tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.tn { font-weight: 600; font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsub { font-size: .78rem; color: var(--cd-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsub b { font-weight: 600; color: var(--primary-text-color); }
+.tile > .chev { --mdc-icon-size: 20px; color: var(--cd-muted); flex: none; }
+/* panel */
+.hd { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.hd > ha-icon { --mdc-icon-size: 20px; color: var(--primary-color); flex: none; }
+.ttl { flex: 1; min-width: 0; font-weight: 600; font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px 0 8px; border-radius: 14px; background: var(--cd-soft); font-size: .78rem; color: var(--cd-muted); flex: none; transition: background .15s, color .15s; }
+.chip ha-icon { --mdc-icon-size: 16px; }
+.chip.on { background: color-mix(in srgb, var(--primary-color) 18%, transparent); color: var(--primary-color); font-weight: 600; }
+.ib { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--primary-color); flex: none; }
+.ib.x { color: var(--cd-muted); }
+.ib.on { background: color-mix(in srgb, var(--primary-color) 18%, transparent); }
+.ib ha-icon { --mdc-icon-size: 21px; }
+.ib:hover, .chip:hover { background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+.seg { display: flex; gap: 2px; margin: 8px 0 4px; padding: 3px; border-radius: 12px; background: var(--cd-soft); }
+.sg { flex: 1; min-width: 0; position: relative; display: flex; align-items: center; justify-content: center; gap: 5px; height: 30px; border-radius: 9px; font-size: .8rem; color: var(--cd-muted); transition: background .15s, color .15s; }
+.sg span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg ha-icon { --mdc-icon-size: 16px; flex: none; }
+.sg.ico { flex: 0 0 40px; }
+.sg.on { background: var(--cd-card); color: var(--primary-text-color); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.sg .dot { position: absolute; top: 4px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary-color); }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px; padding: 5px 0; border-top: 1px solid var(--cd-line); }
+.row:first-child { border-top: 0; }
+.row.lk { grid-template-columns: auto minmax(0, 1fr) auto; }
+.rn { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.nm { font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
+.nm ha-icon { --mdc-icon-size: 14px; color: var(--primary-color); flex: none; }
+.cur { display: flex; align-items: center; gap: 5px; font-size: .72rem; color: var(--cd-muted); min-height: 15px; white-space: nowrap; overflow: hidden; }
+.ac { width: 6px; height: 6px; border-radius: 50%; background: var(--cd-muted); opacity: .45; flex: none; }
+.ac.heating, .ac.preheating { background: var(--cd-heat); opacity: 1; }
+.ac.cooling { background: var(--cd-cool); opacity: 1; }
+.now { padding: 0 5px; border-radius: 6px; font-size: .6rem; line-height: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; background: color-mix(in srgb, var(--primary-color) 16%, transparent); color: var(--primary-color); }
+.st { --c: var(--cd-heat); display: flex; align-items: center; height: 32px; border-radius: 16px; background: color-mix(in srgb, var(--c) 13%, transparent); }
+.st.high { --c: var(--cd-cool); }
+.sb { width: 30px; height: 32px; display: flex; align-items: center; justify-content: center; color: var(--c); border-radius: 16px; touch-action: manipulation; }
+.sb ha-icon { --mdc-icon-size: 16px; }
+.sb:disabled { opacity: .3; cursor: default; }
+.sb:not(:disabled):hover { background: color-mix(in srgb, var(--c) 14%, transparent); }
+.sb:not(:disabled):active { background: color-mix(in srgb, var(--c) 26%, transparent); }
+.sv { min-width: 42px; display: flex; align-items: center; justify-content: center; gap: 2px; font-variant-numeric: tabular-nums; font-weight: 600; font-size: .92rem; }
+.sv ha-icon { --mdc-icon-size: 14px; color: var(--c); }
+.pend { opacity: .6; }
+.st.miss { --c: var(--error-color, #db4437); }
+.tm { --c: var(--primary-color); display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px 0 8px; border-radius: 16px; background: color-mix(in srgb, var(--c) 11%, transparent); }
+.tm.n { --c: var(--accent-color, #7c4dff); }
+.tm ha-icon { --mdc-icon-size: 15px; color: var(--c); flex: none; }
+.tm input { font: inherit; font-size: .88rem; font-weight: 600; font-variant-numeric: tabular-nums; color: inherit; background: none; border: 0; padding: 0 2px; width: 7.4em; min-width: 0; color-scheme: light dark; }
+.tm input::-webkit-calendar-picker-indicator { margin-left: 2px; opacity: .6; cursor: pointer; }
+.tm.miss { --c: var(--error-color, #db4437); padding: 0 10px; font-size: .85rem; }
+.ck { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; color: var(--cd-muted); border-radius: 50%; }
+.ck.on { color: var(--primary-color); }
+.ck ha-icon { --mdc-icon-size: 22px; }
+.pill { height: 30px; padding: 0 12px; border-radius: 15px; background: var(--cd-soft); font-size: .8rem; font-weight: 600; display: flex; align-items: center; gap: 4px; }
+.pill ha-icon { --mdc-icon-size: 16px; }
+.pill.pri { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+.pill:disabled { opacity: .4; cursor: default; }
+.hint { font-size: .78rem; color: var(--cd-muted); margin: 8px 2px 4px; line-height: 1.35; }
+.ft { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }
+.legend { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px 14px; padding: 6px 2px 0; font-size: .7rem; color: var(--cd-muted); }
+.legend span { display: flex; align-items: center; gap: 3px; }
+.legend ha-icon { --mdc-icon-size: 13px; }
+.legend .h { color: var(--cd-heat); }
+.legend .c { color: var(--cd-cool); }
+.ver { position: absolute; right: 8px; bottom: 0; font-size: .55rem; opacity: .35; pointer-events: none; }
+.err { padding: 12px 4px; color: var(--cd-muted); font-size: .85rem; }
+.err code { font-size: .8rem; }
+.toast { position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 3; padding: 8px 12px; border-radius: 10px; font-size: .82rem;
+  background: var(--primary-text-color); color: var(--cd-card); box-shadow: 0 6px 20px rgba(0,0,0,.25); animation: rise .18s ease; }
+.toast.bad { background: var(--error-color, #db4437); color: #fff; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@container (max-width: 380px) {
+  .sv ha-icon, .sg:not(.ico) ha-icon, .tm ha-icon { display: none; }
+  .sb { width: 26px; }
+  .sv { min-width: 34px; }
+  .hd .chip span { display: none; }
+  .hd .chip { padding: 0 6px; }
+  .tm { padding: 0 6px; }
+  .tm input { width: 6.2em; }
+  .tm input::-webkit-calendar-picker-indicator { display: none; }
+}
+`;
+
+/* The popup is attached to <body> so no transformed dashboard ancestor can trap it. */
+const POP_CSS = `
+.back { position: fixed; inset: 0; background: rgba(0,0,0,.45); animation: fade .15s ease; }
+.dlg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box;
+  width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow: auto;
+  background: var(--cd-card); color: var(--primary-text-color); border-radius: var(--ha-card-border-radius, 16px);
+  padding: 12px 14px 16px; box-shadow: 0 12px 40px rgba(0,0,0,.35); container-type: inline-size;
+  font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, sans-serif)); animation: fade .18s ease; }
+@media (max-width: 600px) {
+  .dlg { top: auto; bottom: 0; left: 0; transform: none; width: 100%; max-height: 88vh; border-radius: 18px 18px 0 0;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom)); animation: sheet .22s ease; }
+}
+@keyframes fade { from { opacity: 0; } }
+@keyframes sheet { from { transform: translateY(40px); opacity: 0; } }
+`;
+
+/* ------------------------------------------------------------------ */
+/* Card                                                               */
+/* ------------------------------------------------------------------ */
+
+const Base = globalThis.HTMLElement ?? class {};
+
+class ClimateSettingsCard extends Base {
+  constructor() {
+    super();
+    this._tab = null;
+    this._open = false;
+    this._pop = null;
+    this._linkMode = false;
+    this._picked = new Set(); // first room id of each picked row
+    this._units = [];
+    this._pending = new Map(); // entity_id → value not yet confirmed by HA
+    this._timers = new Map(); // entity_id → save timer
+    this._toast = null;
+    this._raf = 0;
+    this._delay = SAVE_DELAY;
+    this._onKey = (e) => {
+      if (e.key === "Escape" && this._open) this._close();
+    };
+  }
+
+  static getStubConfig(hass) {
+    const cfg = {};
+    if (hass?.states?.["input_boolean.guest_mode"]) cfg.guest_mode = "input_boolean.guest_mode";
+    if (hass?.states?.["script.climate_apply_comfort"]) cfg.apply_script = "script.climate_apply_comfort";
+    return cfg;
+  }
+
+  static getConfigElement() {
+    return document.createElement(`${CARD}-editor`);
+  }
+
+  setConfig(config) {
+    this._config = normalizeConfig(config);
+    this._render();
+  }
+
+  set hass(hass) {
+    const old = this._hass;
+    this._hass = hass;
+    if (!this._config) return;
+    for (const [id, v] of this._pending) {
+      if (!this._timers.has(id) && this._confirmed(id, v, hass.states[id]?.state)) this._pending.delete(id);
+    }
+    if (!old || !this._watch || this._watch.some((id) => old.states[id] !== hass.states[id])) this._render();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  connectedCallback() {
+    this._tick = setInterval(() => this._render(), 30000); // keeps "now" current
+    this._render();
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._tick);
+    this._flush();
+    this._close(false);
+  }
+
+  getCardSize() {
+    return this._config?.display === "full" ? 2 + (this._units.length || 3) : 1;
+  }
+
+  getGridOptions() {
+    return this._config?.display === "full" ? { columns: 12, min_columns: 6, rows: "auto" } : { columns: 6, min_columns: 4, rows: 1 };
+  }
+
+  /* ---------------- model ---------------- */
+
+  _confirmed(id, v, state) {
+    if (typeof v === "number") return Math.abs(num(state, NaN) - v) < 1e-9;
+    if (id.startsWith("input_datetime.")) return timeOf(state) === v;
+    return String(state ?? "") === v;
+  }
+
+  _rooms() {
+    if (!this._config) return [];
+    return this._config.rooms || (this._hass ? discoverRooms(this._hass.states, this._config.entity_pattern, this._config.profiles) : []);
+  }
+
+  _room(id) {
+    return this._rooms().find((r) => r.id === id) || { id, name: titleCase(id) };
+  }
+
+  _guest() {
+    const id = this._config.guest_mode;
+    return !!id && this._hass?.states[id]?.state === "on";
+  }
+
+  _now() {
+    return clock(new Date(), this._hass?.config?.time_zone);
+  }
+
+  _entity(profile, room, bound) {
+    return entityFor(this._config.entity_pattern, profile, room, bound);
+  }
+
+  _timeId(room, edge) {
+    return timeEntity(this._config.time_pattern, room, edge);
+  }
+
+  /** Temperature shown for a helper: a pending (unsaved) value wins over HA's state. */
+  _value(id) {
+    if (this._pending.has(id)) return this._pending.get(id);
+    return num(this._hass?.states[id]?.state, NaN);
+  }
+
+  /** A thermostat's own start time ("HH:MM") or null when its helper is missing. */
+  _rawTime(room, edge) {
+    const id = this._timeId(room, edge);
+    if (this._pending.has(id)) return this._pending.get(id);
+    return timeOf(this._hass?.states[id]?.state);
+  }
+
+  /** Start times used for the schedule (falls back to the card's schedule, like the apply script). */
+  _times(room) {
+    const ds = this._rawTime(room, "day_start");
+    const ns = this._rawTime(room, "night_start");
+    if (ds && ns && ds !== ns) return { ds, ns };
+    return { ds: hhmm(this._config.schedule.day_start), ns: hhmm(this._config.schedule.night_start) };
+  }
+
+  _linksEntity() {
+    const id = this._config.links_entity;
+    return id && this._hass?.states[id] ? id : null;
+  }
+
+  _linkGroups(roomIds) {
+    const id = this._linksEntity();
+    if (!id) return [];
+    const text = this._pending.has(id) ? this._pending.get(id) : this._hass.states[id].state;
+    return parseLinks(text, roomIds);
+  }
+
+  _meta(id) {
+    const a = this._hass?.states[id]?.attributes || {};
+    return { min: num(a.min, 40), max: num(a.max, 95), step: num(a.step, 1) || 1 };
+  }
+
+  /** Lowest/highest value allowed for one side, keeping min_gap to the other side. */
+  _limits(id, other, bound) {
+    const m = this._meta(id);
+    const o = this._value(other);
+    const gap = this._config.min_gap;
+    if (!Number.isFinite(o)) return m;
+    return bound === "low" ? { ...m, max: Math.min(m.max, o - gap) } : { ...m, min: Math.max(m.min, o + gap) };
+  }
+
+  _hasTimes(roomIds) {
+    return roomIds.some((r) => this._hass.states[this._timeId(r, "day_start")] || this._hass.states[this._timeId(r, "night_start")]);
+  }
+
+  /** Everything both views need for one render. */
+  _model() {
+    const c = this._config;
+    const rooms = this._rooms();
+    const ids = rooms.map((r) => r.id);
+    const guest = this._guest();
+    const t = this._now();
+    const units = buildUnits(ids, this._linkGroups(ids));
+    this._units = units;
+    const active = new Map(
+      ids.map((id) => {
+        const { ds, ns } = this._times(id);
+        return [id, activeProfile(t, guest, ds, ns)];
+      }),
+    );
+    const tabs = [...c.profiles, ...(this._hasTimes(ids) ? [SCHEDULE_TAB] : [])];
+    const tabIds = new Set(tabs.map((p) => p.id));
+    if (!this._tab || !tabIds.has(this._tab)) {
+      const first = ids.length ? active.get(ids[0]) : null;
+      this._tab = tabIds.has(first) ? first : c.profiles[0].id;
+    }
+    this._watch = [
+      c.guest_mode,
+      this._linksEntity(),
+      ...ids.flatMap((r) => [
+        this._room(r).climate,
+        this._timeId(r, "day_start"),
+        this._timeId(r, "night_start"),
+        ...c.profiles.flatMap((p) => ["low", "high"].map((b) => this._entity(p.id, r, b))),
+      ]),
+    ].filter(Boolean);
+    return { rooms, units, guest, active, tabs };
+  }
+
+  /* ---------------- actions ---------------- */
+
+  _queue(id, value, delay = this._delay) {
+    this._pending.set(id, value);
+    clearTimeout(this._timers.get(id));
+    this._timers.set(id, setTimeout(() => this._save(id), delay));
+  }
+
+  _flush() {
+    return Promise.all([...this._timers.keys()].map((id) => this._save(id)));
+  }
+
+  async _save(id) {
+    clearTimeout(this._timers.get(id));
+    this._timers.delete(id);
+    if (!this._pending.has(id) || !this._hass) return;
+    const value = this._pending.get(id);
+    const [domain] = id.split(".");
+    try {
+      if (domain === "input_datetime") await this._hass.callService("input_datetime", "set_datetime", { entity_id: id, time: `${value}:00` });
+      else if (domain === "input_text") await this._hass.callService("input_text", "set_value", { entity_id: id, value });
+      else await this._hass.callService(domain === "number" ? "number" : "input_number", "set_value", { entity_id: id, value });
+    } catch (e) {
+      this._pending.delete(id);
+      this._say(`Couldn't save ${id}: ${e?.message || e}`, true);
+    }
+    this._render();
+  }
+
+  /** +/- on a row: changes the first thermostat of the row and copies the value to linked ones. */
+  _step(u, bound, dir) {
+    const members = this._units[u];
+    if (!members) return;
+    const tab = this._tab;
+    const id = this._entity(tab, members[0], bound);
+    const other = this._entity(tab, members[0], bound === "low" ? "high" : "low");
+    const cur = this._value(id);
+    if (!Number.isFinite(cur)) return;
+    const lim = this._limits(id, other, bound);
+    let v = roundTo(cur + dir * lim.step, lim.step);
+    v = Number(Math.min(lim.max, Math.max(lim.min, v)).toFixed(decimals(lim.step)));
+    if (v === cur || (dir > 0 && v < cur) || (dir < 0 && v > cur)) return; // never push further out of range
+    for (const m of members) {
+      const mid = this._entity(tab, m, bound);
+      if (this._hass.states[mid]) this._queue(mid, v);
+    }
+    this._render();
+  }
+
+  _setTime(u, edge, value) {
+    const members = this._units[u];
+    const t = timeOf(value);
+    if (!members || !t) return;
+    for (const m of members) {
+      const id = this._timeId(m, edge);
+      if (this._hass.states[id]) this._queue(id, t, 0);
+    }
+    this._render();
+  }
+
+  _pick(u) {
+    const key = this._units[u]?.[0];
+    if (!key) return;
+    if (this._picked.has(key)) this._picked.delete(key);
+    else this._picked.add(key);
+    this._render();
+  }
+
+  /** Link the picked rows: settings of the first picked row are copied to the others. */
+  async _linkPicked() {
+    const links = this._linksEntity();
+    const picked = this._units.filter((u) => this._picked.has(u[0]));
+    if (!links || picked.length < 2) return;
+    const ids = this._rooms().map((r) => r.id);
+    const merged = ids.filter((id) => picked.some((u) => u.includes(id)));
+    const src = picked[0][0];
+    for (const p of this._config.profiles) {
+      for (const b of ["low", "high"]) {
+        const v = this._value(this._entity(p.id, src, b));
+        if (!Number.isFinite(v)) continue;
+        for (const m of merged) if (m !== src && this._hass.states[this._entity(p.id, m, b)]) this._queue(this._entity(p.id, m, b), v, 0);
+      }
+    }
+    for (const edge of ["day_start", "night_start"]) {
+      const v = this._rawTime(src, edge);
+      if (!v) continue;
+      for (const m of merged) if (m !== src && this._hass.states[this._timeId(m, edge)]) this._queue(this._timeId(m, edge), v, 0);
+    }
+    const groups = this._linkGroups(ids).filter((g) => !g.some((id) => merged.includes(id)));
+    groups.push(merged);
+    this._queue(links, formatLinks(groups), 0);
+    this._picked.clear();
+    this._say(`Linked ${merged.map((id) => this._room(id).name).join(" + ")}. ${this._room(src).name}'s settings were copied.`);
+  }
+
+  _unlink(u) {
+    const links = this._linksEntity();
+    const unit = this._units[u];
+    if (!links || !unit || unit.length < 2) return;
+    const ids = this._rooms().map((r) => r.id);
+    const groups = this._linkGroups(ids).filter((g) => !g.includes(unit[0]));
+    this._queue(links, formatLinks(groups), 0);
+    this._picked.delete(unit[0]);
+    this._render();
+  }
+
+  async _toggleGuest() {
+    const id = this._config.guest_mode;
+    if (!id) return;
+    try {
+      await this._hass.callService("input_boolean", "toggle", { entity_id: id });
+    } catch (e) {
+      this._say(`Guest mode: ${e?.message || e}`, true);
+    }
+  }
+
+  async _apply() {
+    const id = this._config.apply_script;
+    if (!id) return;
+    await this._flush(); // apply what's on screen
+    try {
+      await this._hass.callService("script", "turn_on", { entity_id: id });
+      this._say("Settings applied to the thermostats");
+    } catch (e) {
+      this._say(`Apply: ${e?.message || e}`, true);
+    }
+  }
+
+  _say(text, bad = false) {
+    clearTimeout(this._toastTimer);
+    this._toast = { text, bad };
+    this._toastTimer = setTimeout(() => {
+      this._toast = null;
+      this._render();
+    }, bad ? 5000 : 2600);
+    this._render();
+  }
+
+  _openPopup() {
+    this._open = true;
+    this._tab = null; // start on the profile that is in use now
+    this._linkMode = false;
+    this._render();
+  }
+
+  _close(render = true) {
+    if (!this._open && !this._pop) return;
+    this._open = false;
+    this._linkMode = false;
+    this._picked.clear();
+    this._flush();
+    this._pop?.remove();
+    this._pop = null;
+    globalThis.removeEventListener?.("keydown", this._onKey);
+    if (render) this._render();
+  }
+
+  _onClick(e) {
+    const b = e.target.closest?.("button[data-act]");
+    if (!b || b.disabled) return;
+    const d = b.dataset;
+    const u = Number(d.u);
+    switch (d.act) {
+      case "open":
+        return this._openPopup();
+      case "close":
+        return this._close();
+      case "tab":
+        this._tab = d.id;
+        return this._render();
+      case "step":
+        return this._step(u, d.b, Number(d.d));
+      case "guest":
+        return this._toggleGuest();
+      case "apply":
+        return this._apply();
+      case "links":
+        this._linkMode = !this._linkMode;
+        this._picked.clear();
+        return this._render();
+      case "pick":
+        return this._pick(u);
+      case "link":
+        return this._linkPicked();
+      case "unlink":
+        return this._unlink(u);
+    }
+  }
+
+  _onChange(e) {
+    const el = e.target;
+    if (el?.dataset?.act === "time") this._setTime(Number(el.dataset.u), el.dataset.edge, el.value);
+  }
+
+  _bindRoot(root) {
+    root.addEventListener("click", (e) => this._onClick(e));
+    root.addEventListener("change", (e) => this._onChange(e));
+    root.addEventListener("focusout", () => {
+      if (this._deferred) setTimeout(() => this._render(), 0);
+    });
+  }
+
+  /* ---------------- render ---------------- */
+
+  _render() {
+    if (this._raf) return;
+    const run = () => {
+      this._raf = 0;
+      this._draw();
+    };
+    this._raf = globalThis.requestAnimationFrame ? requestAnimationFrame(run) : setTimeout(run, 16);
+  }
+
+  _draw() {
+    if (!this._hass || !this._config || !this.attachShadow) return;
+    // Don't rebuild while a time field is being edited (it would close the picker).
+    const editing = (sr) => sr?.activeElement?.tagName === "INPUT";
+    if (editing(this.shadowRoot) || editing(this._pop?.shadowRoot)) {
+      this._deferred = true;
+      return;
+    }
+    this._deferred = false;
+    const full = this._config.display === "full";
+    if (!this.shadowRoot) {
+      this.attachShadow({ mode: "open" });
+      this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card><div class="root"></div><div class="ver">v${VERSION}</div></ha-card>`;
+      this._bindRoot(this.shadowRoot.querySelector(".root"));
+    }
+    this.shadowRoot.querySelector("ha-card").className = full ? "full" : "t";
+    const m = this._model();
+    this.shadowRoot.querySelector(".root").innerHTML = full ? this._panelHtml(m, false) : this._tileHtml(m);
+    if (!full && this._open) this._popRoot().innerHTML = this._panelHtml(m, true);
+    else if (this._pop) this._close(false);
+  }
+
+  _popRoot() {
+    if (!this._pop) {
+      const host = document.createElement("div");
+      host.setAttribute("data-card", CARD);
+      host.style.cssText = "position:fixed;inset:0;z-index:1000";
+      const sr = host.attachShadow({ mode: "open" });
+      sr.innerHTML = `<style>${CSS}${POP_CSS}</style><div class="back"></div><div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(this._config.title)}"><div class="panel"></div><div class="ver">v${VERSION}</div></div>`;
+      sr.querySelector(".back").addEventListener("click", () => this._close());
+      this._bindRoot(sr.querySelector(".dlg"));
+      document.body.appendChild(host);
+      globalThis.addEventListener("keydown", this._onKey);
+      this._pop = host;
+    }
+    return this._pop.shadowRoot.querySelector(".panel");
+  }
+
+  _unitName(unit) {
+    return unit.map((id) => this._room(id).name).join(" + ");
+  }
+
+  _tileHtml({ rooms, guest, active }) {
+    const c = this._config;
+    const names = [...new Set(rooms.map((r) => active.get(r.id)))].map((id) => c.profiles.find((p) => p.id === id)?.name || titleCase(id));
+    const temps = [];
+    let action = "";
+    for (const r of rooms) {
+      const a = (r.climate && this._hass.states[r.climate]?.attributes) || {};
+      if (a.hvac_action === "heating" || a.hvac_action === "cooling") action ||= a.hvac_action;
+      if (a.current_temperature != null) temps.push(`${esc(r.short || r.name)} ${esc(a.current_temperature)}°`);
+    }
+    const sub = [names.length ? `<b>${esc(names.join(" & "))}</b>` : "", guest ? "Guests" : "", ...temps].filter(Boolean).join(" · ");
+    return `<button class="tile" data-act="open" aria-haspopup="dialog" title="${esc(c.title)}">
+      <span class="ti ${esc(action)}"><ha-icon icon="${esc(c.icon)}"></ha-icon></span>
+      <span class="tx"><span class="tn">${esc(c.title)}</span><span class="tsub">${sub || "Tap to change settings"}</span></span>
+      <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
+    </button>`;
+  }
+
+  _panelHtml(m, popup) {
+    const c = this._config;
+    const canLink = !!this._linksEntity() && m.rooms.length > 1;
+    const head = `<div class="hd">
+      <ha-icon icon="${esc(c.icon)}"></ha-icon>
+      <span class="ttl">${esc(this._linkMode ? "Link thermostats" : c.title)}</span>
+      ${!this._linkMode && c.guest_mode ? `<button class="chip${m.guest ? " on" : ""}" data-act="guest" title="Guest Mode" aria-pressed="${m.guest}"><ha-icon icon="mdi:account-multiple"></ha-icon><span>Guests</span></button>` : ""}
+      ${canLink ? `<button class="ib${this._linkMode ? " on" : ""}" data-act="links" title="Link thermostats" aria-pressed="${this._linkMode}"><ha-icon icon="mdi:link-variant"></ha-icon></button>` : ""}
+      ${!this._linkMode && c.apply_script ? `<button class="ib" data-act="apply" title="Apply now" aria-label="Apply now"><ha-icon icon="mdi:play-circle-outline"></ha-icon></button>` : ""}
+      ${popup ? `<button class="ib x" data-act="close" title="Close" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}
+    </div>`;
+    if (!m.rooms.length) {
+      return `${head}<div class="err">No helpers found. Add <code>rooms:</code> to the card, or create helpers named like <code>${esc(this._entity("day", "living_room", "low"))}</code>.</div>${this._toastHtml()}`;
+    }
+    if (this._linkMode) return `${head}${this._linkHtml(m)}${this._toastHtml()}`;
+
+    const activeIds = new Set(m.active.values());
+    const seg = `<div class="seg" role="tablist">${m.tabs
+      .map((p) => {
+        const ico = p.id === SCHEDULE_TAB.id;
+        return `<button class="sg${p.id === this._tab ? " on" : ""}${ico ? " ico" : ""}" data-act="tab" data-id="${esc(p.id)}" role="tab" aria-selected="${p.id === this._tab}" title="${esc(p.name)}${activeIds.has(p.id) ? " (in use now)" : ""}"><ha-icon icon="${esc(p.icon)}"></ha-icon>${ico ? "" : `<span>${esc(p.name)}</span>`}${activeIds.has(p.id) ? '<i class="dot"></i>' : ""}</button>`;
+      })
+      .join("")}</div>`;
+
+    const schedule = this._tab === SCHEDULE_TAB.id;
+    const rows = m.units.map((u, i) => (schedule ? this._timeRow(u, i, m) : this._tempRow(u, i, m))).join("");
+    const legend = schedule
+      ? `<div class="legend"><span><ha-icon icon="mdi:weather-sunny"></ha-icon>Day starts</span><span><ha-icon icon="mdi:weather-night"></ha-icon>Night starts (Guest Night when guests are on)</span></div>`
+      : popup
+        ? `<div class="legend"><span class="h"><ha-icon icon="mdi:fire"></ha-icon>Heat to</span><span class="c"><ha-icon icon="mdi:snowflake"></ha-icon>Cool to</span></div>`
+        : "";
+    return `${head}${seg}<div class="rows">${rows}</div>${legend}${this._toastHtml()}`;
+  }
+
+  _curHtml(unit) {
+    if (!this._config.show_current) return "";
+    return unit
+      .map((id) => {
+        const r = this._room(id);
+        const st = r.climate && this._hass.states[r.climate];
+        if (!st) return "";
+        const temp = st.attributes?.current_temperature;
+        const action = st.attributes?.hvac_action || st.state || "";
+        if (temp != null) return `<i class="ac ${esc(action)}" title="${esc(r.name)}: ${esc(action)}"></i>${esc(temp)}°`;
+        return st.state === "unavailable" ? "offline" : "";
+      })
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  _nameHtml(unit) {
+    return `<span class="nm">${unit.length > 1 ? '<ha-icon icon="mdi:link-variant"></ha-icon>' : ""}${esc(this._unitName(unit))}</span>`;
+  }
+
+  _tempRow(unit, i, m) {
+    const tab = this._tab;
+    const { ds, ns } = this._times(unit[0]);
+    const span = tab === "day" ? `${ds}–${ns}` : `${ns}–${ds}`;
+    const isNow = m.active.get(unit[0]) === tab;
+    const cur = [this._curHtml(unit), `<span>${span}</span>`].filter(Boolean).join(" · ");
+    return `<div class="row">
+      <div class="rn">${this._nameHtml(unit)}<span class="cur">${cur}${isNow ? '<span class="now">now</span>' : ""}</span></div>
+      ${this._stepper(unit, i, "low")}${this._stepper(unit, i, "high")}
+    </div>`;
+  }
+
+  _stepper(unit, i, bound) {
+    const tab = this._tab;
+    const id = this._entity(tab, unit[0], bound);
+    const other = this._entity(tab, unit[0], bound === "low" ? "high" : "low");
+    const label = bound === "low" ? "Heat to" : "Cool to";
+    const icon = bound === "low" ? "mdi:fire" : "mdi:snowflake";
+    const v = this._value(id);
+    if (!Number.isFinite(v)) {
+      return `<div class="st ${bound} miss" title="${esc(id)} not found"><button class="sb" disabled><ha-icon icon="mdi:minus"></ha-icon></button><span class="sv"><ha-icon icon="${icon}"></ha-icon>–</span><button class="sb" disabled><ha-icon icon="mdi:plus"></ha-icon></button></div>`;
+    }
+    const lim = this._limits(id, other, bound);
+    const pend = unit.some((r) => this._pending.has(this._entity(tab, r, bound)));
+    const btn = (dir, ic, dis, aria) =>
+      `<button class="sb" data-act="step" data-u="${i}" data-b="${bound}" data-d="${dir}" aria-label="${aria}"${dis ? " disabled" : ""}><ha-icon icon="${ic}"></ha-icon></button>`;
+    return `<div class="st ${bound}" title="${label}">${btn(-1, "mdi:minus", v - lim.step < lim.min - 1e-9, `${label} lower`)}<span class="sv${pend ? " pend" : ""}"><ha-icon icon="${icon}"></ha-icon>${v.toFixed(decimals(lim.step))}°</span>${btn(1, "mdi:plus", v + lim.step > lim.max + 1e-9, `${label} higher`)}</div>`;
+  }
+
+  _timeRow(unit, i, m) {
+    const p = m.active.get(unit[0]);
+    const pname = this._config.profiles.find((x) => x.id === p)?.name || titleCase(p);
+    const field = (edge, cls, icon, label) => {
+      const id = this._timeId(unit[0], edge);
+      if (!this._hass.states[id]) return `<span class="tm ${cls} miss" title="${esc(id)} not found">–</span>`;
+      const v = this._rawTime(unit[0], edge) || "";
+      const pend = unit.some((r) => this._pending.has(this._timeId(r, edge)));
+      return `<label class="tm ${cls}${pend ? " pend" : ""}" title="${label}"><ha-icon icon="${icon}"></ha-icon><input type="time" data-act="time" data-u="${i}" data-edge="${edge}" value="${esc(v)}" aria-label="${esc(this._unitName(unit))}: ${label}"></label>`;
+    };
+    return `<div class="row">
+      <div class="rn">${this._nameHtml(unit)}<span class="cur">${[this._curHtml(unit), `now: ${esc(pname)}`].filter(Boolean).join(" · ")}</span></div>
+      ${field("day_start", "d", "mdi:weather-sunny", "Day starts")}${field("night_start", "n", "mdi:weather-night", "Night starts")}
+    </div>`;
+  }
+
+  _linkHtml(m) {
+    const rows = m.units
+      .map((u, i) => {
+        const on = this._picked.has(u[0]);
+        return `<div class="row lk">
+          <button class="ck${on ? " on" : ""}" data-act="pick" data-u="${i}" aria-pressed="${on}" aria-label="Select ${esc(this._unitName(u))}"><ha-icon icon="${on ? "mdi:checkbox-marked-circle" : "mdi:checkbox-blank-circle-outline"}"></ha-icon></button>
+          ${this._nameHtml(u)}
+          ${u.length > 1 ? `<button class="pill" data-act="unlink" data-u="${i}"><ha-icon icon="mdi:link-variant-off"></ha-icon>Unlink</button>` : "<span></span>"}
+        </div>`;
+      })
+      .join("");
+    const n = m.units.filter((u) => this._picked.has(u[0])).length;
+    const first = m.units.find((u) => this._picked.has(u[0]));
+    const hint = first && n >= 2
+      ? `${esc(this._unitName(first))}'s temperatures and times will be copied to the others.`
+      : "Pick the thermostats you want to control together. Linked thermostats share one row and every change goes to all of them.";
+    return `<div class="hint">${hint}</div><div class="rows">${rows}</div>
+      <div class="ft"><button class="pill pri" data-act="link"${n < 2 ? " disabled" : ""}><ha-icon icon="mdi:link-variant"></ha-icon>Link selected</button><button class="pill" data-act="links">Done</button></div>`;
+  }
+
+  _toastHtml() {
+    return this._toast ? `<div class="toast${this._toast.bad ? " bad" : ""}">${esc(this._toast.text)}</div>` : "";
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Editor                                                             */
+/* ------------------------------------------------------------------ */
+
+const SCHEMA = [
+  { name: "title", selector: { text: {} } },
+  { name: "icon", selector: { icon: {} } },
+  { name: "display", selector: { select: { mode: "dropdown", options: [{ value: "tile", label: "Tile (opens a popup)" }, { value: "full", label: "Full card" }] } } },
+  { name: "guest_mode", selector: { entity: { domain: "input_boolean" } } },
+  { name: "apply_script", selector: { entity: { domain: "script" } } },
+  { name: "links_entity", selector: { entity: { domain: "input_text" } } },
+  {
+    type: "grid",
+    name: "",
+    schema: [
+      { name: "min_gap", selector: { number: { min: 0, max: 10, step: 0.5, mode: "box" } } },
+      { name: "show_current", selector: { boolean: {} } },
+    ],
+  },
+];
+const LABELS = {
+  title: "Title",
+  icon: "Icon",
+  display: "Display",
+  guest_mode: "Guest mode toggle (optional)",
+  apply_script: "Apply script (optional)",
+  links_entity: "Text helper that stores linked thermostats (optional)",
+  min_gap: "Minimum gap between Heat to and Cool to",
+  show_current: "Show current room temperature",
+};
+
+class ClimateSettingsCardEditor extends Base {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._render();
+  }
+
+  _render() {
+    if (!this._hass || !this._config) return;
+    if (!this._form) {
+      this._form = document.createElement("ha-form");
+      this._form.computeLabel = (s) => LABELS[s.name] || s.name;
+      this._form.addEventListener("value-changed", (e) => {
+        const config = { ...e.detail.value };
+        for (const k of Object.keys(config)) if (config[k] === "" || config[k] == null) delete config[k];
+        this._config = config;
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
+      });
+      const note = document.createElement("p");
+      note.style.cssText = "color:var(--secondary-text-color);font-size:.85rem;margin:12px 0 0";
+      note.textContent = "Thermostats are found from your helper names. To set their order, names or climate entities, add 'rooms:' in YAML (see the README).";
+      this.append(this._form, note);
+    }
+    this._form.hass = this._hass;
+    this._form.schema = SCHEMA;
+    this._form.data = {
+      title: DEFAULTS.title,
+      icon: DEFAULTS.icon,
+      display: DEFAULTS.display,
+      links_entity: DEFAULTS.links_entity,
+      min_gap: DEFAULTS.min_gap,
+      show_current: true,
+      ...this._config,
+    };
+  }
+}
+
+if (globalThis.customElements && !customElements.get(CARD)) {
+  customElements.define(CARD, ClimateSettingsCard);
+  customElements.define(`${CARD}-editor`, ClimateSettingsCardEditor);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: CARD,
+    name: "Climate Settings Card",
+    description: "A tile that opens a popup to set each thermostat's Heat to / Cool to defaults (Day, Night, Guest Night) and its Day/Night start times. Link thermostats to edit them together.",
+    preview: true,
+  });
+  console.info(`%c CLIMATE-SETTINGS-CARD %c ${VERSION} `, "background:#ff8100;color:#fff", "background:#ddd;color:#000");
+}
+
+export { ClimateSettingsCard, VERSION };

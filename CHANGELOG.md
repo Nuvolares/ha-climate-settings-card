@@ -1,0 +1,7 @@
+# Changelog
+
+## 0.1.0 — 2026-12-06
+
+- First version: a tile that opens a popup with Day / Night / Guest Night temperatures and a Schedule tab (Day starts / Night starts) for each thermostat.
+- Link thermostats to edit them together. The links are stored in `input_text.climate_links`.
+- Guest Mode chip and "Apply now" button. Optional `display: full` shows everything in the card itself.
