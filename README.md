@@ -18,6 +18,7 @@ The card only edits Home Assistant helpers. A script (example included) applies 
   - Schedule tab with a time field per thermostat for "Day starts" and "Night starts".
   - Guest Mode toggle and an "Apply now" button.
   - On phones the popup opens as a bottom sheet.
+- **Guest Mode times:** on the Schedule tab, switch to "Guest Mode" and decide per thermostat: "Same as normal" or "Own guest times".
 - **Linking:** the 🔗 button shows checkboxes. Pick two or more thermostats and press "Link selected". The first one's temperatures and times are copied to the others. The links are stored in a text helper, so every device sees the same thing.
 - Follows your HA theme (light/dark). The card version is shown in the corner.
 
@@ -27,6 +28,7 @@ The card only edits Home Assistant helpers. A script (example included) applies 
 |---|---|
 | Temperatures | `input_number.climate_{profile}_{room}_low` / `_high` (profile = `day`, `night`, `guest`) |
 | Switch times | `input_datetime.climate_{room}_day_start` / `_night_start` (time only) |
+| Guest Mode times | `input_boolean.climate_{room}_guest_own_times` (on = own times) and `input_datetime.climate_{room}_guest_day_start` / `_guest_night_start` |
 | Links | `input_text.climate_links` (e.g. `bedroom+basement`) |
 
 `{room}` is the room id, e.g. `living_room`. The name patterns can be changed with `entity_pattern`, `time_pattern` and `links_entity`.
@@ -84,7 +86,8 @@ Without `rooms`, the card finds rooms from the helper names (`input_number.clima
 
 ## How the profile is chosen
 
-For each thermostat: between its *Day starts* and *Night starts* it's on **Day**. Otherwise it's on **Night**, or **Guest Night** while Guest Mode is on. The example script `examples/scripts.yaml` uses the same rule.
+For each thermostat: between its *Day starts* and *Night starts* it's on **Day**. Otherwise it's on **Night**, or **Guest Night** while Guest Mode is on.
+While Guest Mode is on, a thermostat with "Own guest times" switched on uses its guest times instead of its normal ones. The example script `examples/scripts.yaml` uses the same rule.
 
 ## Development
 

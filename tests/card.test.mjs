@@ -22,7 +22,7 @@ const VALUES = {
 };
 const TIMES = { living_room: ["06:00:00", "22:00:00"], bedroom: ["06:00:00", "20:00:00"], basement: ["06:00:00", "20:00:00"] };
 
-function makeHass({ links = "", guest = "off" } = {}) {
+function makeHass({ links = "", guest = "off", own = {}, guestTimes = {} } = {}) {
   const states = {
     "input_boolean.guest_mode": { state: guest, attributes: {} },
     "input_text.climate_links": { state: links, attributes: {} },
@@ -37,6 +37,10 @@ function makeHass({ links = "", guest = "off" } = {}) {
   for (const [r, [d, n]] of Object.entries(TIMES)) {
     states[`input_datetime.climate_${r}_day_start`] = { state: d, attributes: {} };
     states[`input_datetime.climate_${r}_night_start`] = { state: n, attributes: {} };
+    const [gd, gn] = guestTimes[r] || ["00:00:00", "00:00:00"]; // fresh helpers start at midnight
+    states[`input_datetime.climate_${r}_guest_day_start`] = { state: gd, attributes: {} };
+    states[`input_datetime.climate_${r}_guest_night_start`] = { state: gn, attributes: {} };
+    states[`input_boolean.climate_${r}_guest_own_times`] = { state: own[r] ? "on" : "off", attributes: {} };
     states[`climate.${r}_thermostat`] = { state: "heat_cool", attributes: { current_temperature: 70, hvac_action: r === "bedroom" ? "heating" : "idle" } };
   }
   const calls = [];
@@ -217,6 +221,52 @@ test("guest chip and apply call services", async () => {
     ["input_boolean", "toggle", { entity_id: "input_boolean.guest_mode" }],
     ["script", "turn_on", { entity_id: "script.climate_apply_comfort" }],
   ]);
+});
+
+test("guest mode uses a thermostat's own guest times only when switched on", () => {
+  const opts = { guest: "on", own: { bedroom: true }, guestTimes: { bedroom: ["07:30:00", "23:00:00"], basement: ["08:00:00", "21:00:00"] } };
+  const card = makeCard({}, opts);
+  assert.deepEqual(card._times("bedroom"), { ds: "07:30", ns: "23:00", own: true });
+  assert.deepEqual(card._times("basement"), { ds: "06:00", ns: "20:00" }); // switch off → normal times
+  assert.deepEqual(card._times("bedroom", false), { ds: "06:00", ns: "20:00" }); // guest mode off → normal
+  // own switched on but guest times unset → falls back to normal
+  const c2 = makeCard({}, { guest: "on", own: { living_room: true } });
+  assert.deepEqual(c2._times("living_room"), { ds: "06:00", ns: "22:00" });
+});
+
+test("switching on own guest times fills them from the normal times", async () => {
+  const card = makeCard({}, { links: "bedroom+basement" });
+  card._model();
+  card._toggleOwn(1);
+  await tick();
+  const c = card.hass.calls;
+  assert.ok(c.some((x) => x[0] === "input_boolean" && x[1] === "turn_on" && x[2].entity_id === "input_boolean.climate_bedroom_guest_own_times"));
+  assert.ok(c.some((x) => x[0] === "input_boolean" && x[1] === "turn_on" && x[2].entity_id === "input_boolean.climate_basement_guest_own_times"));
+  assert.ok(c.some((x) => x[2].entity_id === "input_datetime.climate_basement_guest_night_start" && x[2].time === "20:00:00"));
+});
+
+test("schedule tab shows Normal / Guest Mode and the guest rows", () => {
+  const card = makeCard({}, { own: { bedroom: true }, guestTimes: { bedroom: ["07:30:00", "23:00:00"] } });
+  card._tab = "schedule";
+  card._sched = "guest";
+  const html = card._panelHtml(card._model(), true);
+  assert.match(html, /data-act="sched"/);
+  assert.match(html, /Own guest times/);
+  assert.match(html, /Same as normal/);
+  assert.match(html, /data-edge="guest_night_start" value="23:00"/);
+  assert.match(html, /value="22:00" disabled/); // living room inherits
+});
+
+test("linking copies guest times and the own-times switch", async () => {
+  const card = makeCard({}, { own: { bedroom: true }, guestTimes: { bedroom: ["07:30:00", "23:00:00"] } });
+  card._model();
+  card._pick(1);
+  card._pick(2);
+  await card._linkPicked();
+  await tick();
+  const c = card.hass.calls;
+  assert.ok(c.some((x) => x[2].entity_id === "input_datetime.climate_basement_guest_night_start" && x[2].time === "23:00:00"));
+  assert.ok(c.some((x) => x[1] === "turn_on" && x[2].entity_id === "input_boolean.climate_basement_guest_own_times"));
 });
 
 test("names are escaped", () => {

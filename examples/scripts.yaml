@@ -3,7 +3,8 @@ climate_apply_comfort:
   description: >-
     Sets every thermostat to its Day / Night / Guest Night temperatures
     (input_number.climate_*), using that thermostat's own Day starts / Night starts
-    times (input_datetime.climate_*). Guest Night replaces Night while Guest Mode is on.
+    times (input_datetime.climate_*). Guest Night replaces Night while Guest Mode is on;
+    a thermostat with "own guest times" switched on then uses its guest_* times.
   icon: mdi:thermostat-auto
   mode: restart
   sequence:
@@ -20,11 +21,15 @@ climate_apply_comfort:
         climate: climate.basement_thermostat
       sequence:
       - variables:
-          ds_raw: "{{ states('input_datetime.climate_' ~ repeat.item.room ~ '_day_start')[:5] }}"
-          ns_raw: "{{ states('input_datetime.climate_' ~ repeat.item.room ~ '_night_start')[:5] }}"
-          valid: "{{ ':' in ds_raw and ':' in ns_raw and ds_raw | length == 5 and ns_raw | length == 5 and ds_raw != ns_raw }}"
-          ds: "{{ ds_raw if valid else '06:00' }}"
-          ns: "{{ ns_raw if valid else '20:00' }}"
+          own: "{{ guest and is_state('input_boolean.climate_' ~ repeat.item.room ~ '_guest_own_times', 'on') }}"
+          n_ds: "{{ states('input_datetime.climate_' ~ repeat.item.room ~ '_day_start')[:5] }}"
+          n_ns: "{{ states('input_datetime.climate_' ~ repeat.item.room ~ '_night_start')[:5] }}"
+          g_ds: "{{ states('input_datetime.climate_' ~ repeat.item.room ~ '_guest_day_start')[:5] }}"
+          g_ns: "{{ states('input_datetime.climate_' ~ repeat.item.room ~ '_guest_night_start')[:5] }}"
+          n_ok: "{{ ':' in n_ds and ':' in n_ns and n_ds | length == 5 and n_ns | length == 5 and n_ds != n_ns }}"
+          g_ok: "{{ ':' in g_ds and ':' in g_ns and g_ds | length == 5 and g_ns | length == 5 and g_ds != g_ns }}"
+          ds: "{{ g_ds if (own and g_ok) else (n_ds if n_ok else '06:00') }}"
+          ns: "{{ g_ns if (own and g_ok) else (n_ns if n_ok else '20:00') }}"
           is_day: >-
             {% if ds < ns %}{{ t >= ds and t < ns }}{% else %}{{ t >= ds or t < ns }}{% endif %}
           profile: "{{ 'day' if is_day else ('guest' if guest else 'night') }}"

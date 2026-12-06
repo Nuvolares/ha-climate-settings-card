@@ -1,0 +1,13 @@
+# Loaded by configuration.yaml via:  input_boolean: !include configuration_input_boolean.yaml
+# Do NOT add an "input_boolean:" line in this file.
+# On = this thermostat uses its own Day/Night times while Guest Mode is on. Off = same as normal.
+
+climate_living_room_guest_own_times:
+  name: Climate – Living Room own guest times
+  icon: mdi:account-clock
+climate_bedroom_guest_own_times:
+  name: Climate – Bedroom own guest times
+  icon: mdi:account-clock
+climate_basement_guest_own_times:
+  name: Climate – Basement own guest times
+  icon: mdi:account-clock

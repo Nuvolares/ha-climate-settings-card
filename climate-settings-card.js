@@ -13,7 +13,7 @@
  *   input_text.climate_links                        e.g. "bedroom+basement"
  */
 
-const VERSION = "0.2.1";
+const VERSION = "0.3.0";
 const CARD = "climate-settings-card";
 
 export const DEFAULT_PATTERN = "input_number.climate_{profile}_{room}_{bound}";
@@ -31,6 +31,7 @@ const DEFAULTS = {
   show_info: false, // tile: false = button (icon + name), true = row with profile and temperatures
   entity_pattern: DEFAULT_PATTERN,
   time_pattern: DEFAULT_TIME_PATTERN,
+  guest_times_pattern: "input_boolean.climate_{room}_guest_own_times",
   links_entity: "input_text.climate_links",
   min_gap: 2,
   show_current: true,
@@ -265,6 +266,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-col
 .tm input { font: inherit; font-size: .88rem; font-weight: 600; font-variant-numeric: tabular-nums; color: inherit; background: none; border: 0; padding: 0 2px; width: 7.4em; min-width: 0; color-scheme: light dark; }
 .tm input::-webkit-calendar-picker-indicator { margin-left: 2px; opacity: .6; cursor: pointer; }
 .tm.miss { --c: var(--error-color, #db4437); padding: 0 10px; font-size: .85rem; }
+.tm.inh { opacity: .45; }
+.tm.inh input { cursor: default; }
+.sub { display: flex; gap: 6px; margin: 2px 0 4px; }
+.sm { display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px 0 9px; border-radius: 14px; font-size: .78rem; color: var(--cd-muted); background: var(--cd-soft); }
+.sm ha-icon { --mdc-icon-size: 15px; }
+.sm.on { background: color-mix(in srgb, var(--primary-color) 18%, transparent); color: var(--primary-color); font-weight: 600; }
+.own { align-self: flex-start; display: flex; align-items: center; gap: 4px; margin-top: 2px; padding: 0 8px 0 4px; height: 22px; border-radius: 11px; font-size: .72rem; color: var(--cd-muted); background: var(--cd-soft); }
+.own ha-icon { --mdc-icon-size: 18px; }
+.own.on { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 14%, transparent); font-weight: 600; }
 .ck { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; color: var(--cd-muted); border-radius: 50%; }
 .ck.on { color: var(--primary-color); }
 .ck ha-icon { --mdc-icon-size: 22px; }
@@ -323,6 +333,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-col
   .legend ha-icon { --mdc-icon-size: 16px; }
   .ft { padding-top: 12px; gap: 10px; }
   .toast { font-size: .92rem; padding: 10px 14px; }
+  .sub { gap: 8px; margin: 4px 0 6px; }
+  .sm { height: 34px; padding: 0 16px 0 12px; border-radius: 17px; font-size: .9rem; }
+  .sm ha-icon { --mdc-icon-size: 18px; }
+  .own { height: 28px; border-radius: 14px; padding: 0 10px 0 6px; font-size: .84rem; margin-top: 4px; }
+  .own ha-icon { --mdc-icon-size: 22px; }
 }
 @container (max-width: 380px) {
   .sv ha-icon, .sg:not(.ico) ha-icon, .tm ha-icon { display: none; }
@@ -432,6 +447,7 @@ class ClimateSettingsCard extends Base {
   /* ---------------- model ---------------- */
 
   _confirmed(id, v, state) {
+    if (typeof v === "boolean") return state === (v ? "on" : "off");
     if (typeof v === "number") return Math.abs(num(state, NaN) - v) < 1e-9;
     if (id.startsWith("input_datetime.")) return timeOf(state) === v;
     return String(state ?? "") === v;
@@ -476,12 +492,39 @@ class ClimateSettingsCard extends Base {
     return timeOf(this._hass?.states[id]?.state);
   }
 
-  /** Start times used for the schedule (falls back to the card's schedule, like the apply script). */
-  _times(room) {
-    const ds = this._rawTime(room, "day_start");
-    const ns = this._rawTime(room, "night_start");
-    if (ds && ns && ds !== ns) return { ds, ns };
-    return { ds: hhmm(this._config.schedule.day_start), ns: hhmm(this._config.schedule.night_start) };
+  /** A valid pair of start times, or null. */
+  _pair(room, dayEdge, nightEdge) {
+    const ds = this._rawTime(room, dayEdge);
+    const ns = this._rawTime(room, nightEdge);
+    return ds && ns && ds !== ns ? { ds, ns } : null;
+  }
+
+  /** The helper that says whether a thermostat has its own times while Guest Mode is on. */
+  _ownId(room) {
+    return timeEntity(this._config.guest_times_pattern, room, "");
+  }
+
+  _ownGuest(room) {
+    const id = this._ownId(room);
+    if (this._pending.has(id)) return this._pending.get(id);
+    return this._hass?.states[id]?.state === "on";
+  }
+
+  /**
+   * Start times in effect (same rules as the apply script): with Guest Mode on and
+   * "own guest times" switched on, the guest times; otherwise the normal times;
+   * falling back to the card's schedule when a pair is missing or invalid.
+   */
+  _times(room, guest = this._guest()) {
+    if (guest && this._ownGuest(room)) {
+      const g = this._pair(room, "guest_day_start", "guest_night_start");
+      if (g) return { ...g, own: true };
+    }
+    return this._pair(room, "day_start", "night_start") || { ds: hhmm(this._config.schedule.day_start), ns: hhmm(this._config.schedule.night_start) };
+  }
+
+  _hasGuestTimes(roomIds) {
+    return roomIds.some((r) => this._hass.states[this._ownId(r)]);
   }
 
   _linksEntity() {
@@ -525,7 +568,7 @@ class ClimateSettingsCard extends Base {
     this._units = units;
     const active = new Map(
       ids.map((id) => {
-        const { ds, ns } = this._times(id);
+        const { ds, ns } = this._times(id, guest);
         return [id, activeProfile(t, guest, ds, ns)];
       }),
     );
@@ -542,10 +585,13 @@ class ClimateSettingsCard extends Base {
         this._room(r).climate,
         this._timeId(r, "day_start"),
         this._timeId(r, "night_start"),
+        this._timeId(r, "guest_day_start"),
+        this._timeId(r, "guest_night_start"),
+        this._ownId(r),
         ...c.profiles.flatMap((p) => ["low", "high"].map((b) => this._entity(p.id, r, b))),
       ]),
     ].filter(Boolean);
-    return { rooms, units, guest, active, tabs };
+    return { rooms, units, guest, active, tabs, guestTimes: this._hasGuestTimes(ids) };
   }
 
   /* ---------------- actions ---------------- */
@@ -569,6 +615,7 @@ class ClimateSettingsCard extends Base {
     try {
       if (domain === "input_datetime") await this._hass.callService("input_datetime", "set_datetime", { entity_id: id, time: `${value}:00` });
       else if (domain === "input_text") await this._hass.callService("input_text", "set_value", { entity_id: id, value });
+      else if (typeof value === "boolean") await this._hass.callService(domain, value ? "turn_on" : "turn_off", { entity_id: id });
       else await this._hass.callService(domain === "number" ? "number" : "input_number", "set_value", { entity_id: id, value });
     } catch (e) {
       this._pending.delete(id);
@@ -608,6 +655,26 @@ class ClimateSettingsCard extends Base {
     this._render();
   }
 
+  /**
+   * Switch "own guest times" for a row. Switching on for the first time fills the
+   * guest times with the normal times, so nothing changes until you edit them.
+   */
+  _toggleOwn(u) {
+    const members = this._units[u];
+    if (!members) return;
+    const next = !this._ownGuest(members[0]);
+    for (const m of members) {
+      if (!this._hass.states[this._ownId(m)]) continue;
+      this._queue(this._ownId(m), next, 0);
+      if (!next || this._pair(m, "guest_day_start", "guest_night_start")) continue;
+      const normal = this._times(m, false);
+      for (const [edge, v] of [["guest_day_start", normal.ds], ["guest_night_start", normal.ns]]) {
+        if (this._hass.states[this._timeId(m, edge)]) this._queue(this._timeId(m, edge), v, 0);
+      }
+    }
+    this._render();
+  }
+
   _pick(u) {
     const key = this._units[u]?.[0];
     if (!key) return;
@@ -631,10 +698,14 @@ class ClimateSettingsCard extends Base {
         for (const m of merged) if (m !== src && this._hass.states[this._entity(p.id, m, b)]) this._queue(this._entity(p.id, m, b), v, 0);
       }
     }
-    for (const edge of ["day_start", "night_start"]) {
+    for (const edge of ["day_start", "night_start", "guest_day_start", "guest_night_start"]) {
       const v = this._rawTime(src, edge);
       if (!v) continue;
       for (const m of merged) if (m !== src && this._hass.states[this._timeId(m, edge)]) this._queue(this._timeId(m, edge), v, 0);
+    }
+    if (this._hass.states[this._ownId(src)]) {
+      const own = this._ownGuest(src);
+      for (const m of merged) if (m !== src && this._hass.states[this._ownId(m)]) this._queue(this._ownId(m), own, 0);
     }
     const groups = this._linkGroups(ids).filter((g) => !g.some((id) => merged.includes(id)));
     groups.push(merged);
@@ -734,6 +805,11 @@ class ClimateSettingsCard extends Base {
         return this._linkPicked();
       case "unlink":
         return this._unlink(u);
+      case "sched":
+        this._sched = d.id;
+        return this._render();
+      case "own":
+        return this._toggleOwn(u);
     }
   }
 
@@ -849,13 +925,21 @@ class ClimateSettingsCard extends Base {
       .join("")}</div>`;
 
     const schedule = this._tab === SCHEDULE_TAB.id;
-    const rows = m.units.map((u, i) => (schedule ? this._timeRow(u, i, m) : this._tempRow(u, i, m))).join("");
-    const legend = schedule
-      ? `<div class="legend"><span><ha-icon icon="mdi:weather-sunny"></ha-icon>Day starts</span><span><ha-icon icon="mdi:weather-night"></ha-icon>Night starts (Guest Night when guests are on)</span></div>`
-      : popup
-        ? `<div class="legend"><span class="h"><ha-icon icon="mdi:fire"></ha-icon>Heat to</span><span class="c"><ha-icon icon="mdi:snowflake"></ha-icon>Cool to</span></div>`
-        : "";
-    return `${head}${seg}<div class="rows">${rows}</div>${legend}${this._toastHtml()}`;
+    const guestSched = schedule && m.guestTimes && this._sched === "guest";
+    const sub = schedule && m.guestTimes
+      ? `<div class="sub" role="tablist">${[["normal", "Normal", "mdi:home"], ["guest", "Guest Mode", "mdi:account-multiple"]]
+          .map(([id, name, icon]) => `<button class="sm${(guestSched ? "guest" : "normal") === id ? " on" : ""}" data-act="sched" data-id="${id}" role="tab"><ha-icon icon="${icon}"></ha-icon>${name}</button>`)
+          .join("")}</div>`
+      : "";
+    const rows = m.units.map((u, i) => (schedule ? this._timeRow(u, i, m, guestSched) : this._tempRow(u, i, m))).join("");
+    const legend = guestSched
+      ? `<div class="legend"><span><ha-icon icon="mdi:weather-sunny"></ha-icon>Day starts</span><span><ha-icon icon="mdi:weather-night"></ha-icon>Guest Night starts</span><span>while Guest Mode is on</span></div>`
+      : schedule
+        ? `<div class="legend"><span><ha-icon icon="mdi:weather-sunny"></ha-icon>Day starts</span><span><ha-icon icon="mdi:weather-night"></ha-icon>Night starts</span></div>`
+        : popup
+          ? `<div class="legend"><span class="h"><ha-icon icon="mdi:fire"></ha-icon>Heat to</span><span class="c"><ha-icon icon="mdi:snowflake"></ha-icon>Cool to</span></div>`
+          : "";
+    return `${head}${seg}${sub}<div class="rows">${rows}</div>${legend}${this._toastHtml()}`;
   }
 
   _curHtml(unit) {
@@ -880,7 +964,7 @@ class ClimateSettingsCard extends Base {
 
   _tempRow(unit, i, m) {
     const tab = this._tab;
-    const { ds, ns } = this._times(unit[0]);
+    const { ds, ns } = this._times(unit[0], tab === "guest" ? true : tab === "day" ? m.guest : false);
     const span = tab === "day" ? `${ds}–${ns}` : `${ns}–${ds}`;
     const isNow = m.active.get(unit[0]) === tab;
     const cur = [this._curHtml(unit), `<span>${span}</span>`].filter(Boolean).join(" · ");
@@ -907,16 +991,35 @@ class ClimateSettingsCard extends Base {
     return `<div class="st ${bound}" title="${label}">${btn(-1, "mdi:minus", v - lim.step < lim.min - 1e-9, `${label} lower`)}<span class="sv${pend ? " pend" : ""}"><ha-icon icon="${icon}"></ha-icon>${v.toFixed(decimals(lim.step))}°</span>${btn(1, "mdi:plus", v + lim.step > lim.max + 1e-9, `${label} higher`)}</div>`;
   }
 
-  _timeRow(unit, i, m) {
-    const p = m.active.get(unit[0]);
-    const pname = this._config.profiles.find((x) => x.id === p)?.name || titleCase(p);
-    const field = (edge, cls, icon, label) => {
+  _timeRow(unit, i, m, guestSched = false) {
+    const field = (edge, cls, icon, label, inherited) => {
+      if (inherited != null) {
+        return `<label class="tm ${cls} inh" title="${label}: same as normal"><ha-icon icon="${icon}"></ha-icon><input type="time" value="${esc(inherited)}" disabled aria-label="${esc(this._unitName(unit))}: ${label} (same as normal)"></label>`;
+      }
       const id = this._timeId(unit[0], edge);
       if (!this._hass.states[id]) return `<span class="tm ${cls} miss" title="${esc(id)} not found">–</span>`;
       const v = this._rawTime(unit[0], edge) || "";
       const pend = unit.some((r) => this._pending.has(this._timeId(r, edge)));
       return `<label class="tm ${cls}${pend ? " pend" : ""}" title="${label}"><ha-icon icon="${icon}"></ha-icon><input type="time" data-act="time" data-u="${i}" data-edge="${edge}" value="${esc(v)}" aria-label="${esc(this._unitName(unit))}: ${label}"></label>`;
     };
+
+    if (guestSched) {
+      const hasOwn = !!this._hass.states[this._ownId(unit[0])];
+      const own = hasOwn && this._ownGuest(unit[0]);
+      const normal = this._times(unit[0], false);
+      const pend = unit.some((r) => this._pending.has(this._ownId(r)));
+      const sw = hasOwn
+        ? `<button class="own${own ? " on" : ""}${pend ? " pend" : ""}" data-act="own" data-u="${i}" role="switch" aria-checked="${own}"><ha-icon icon="${own ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline"}"></ha-icon>${own ? "Own guest times" : "Same as normal"}</button>`
+        : `<span class="cur">no ${esc(this._ownId(unit[0]))}</span>`;
+      return `<div class="row">
+        <div class="rn">${this._nameHtml(unit)}${sw}</div>
+        ${own ? field("guest_day_start", "d", "mdi:weather-sunny", "Day starts (guests)") : field("", "d", "mdi:weather-sunny", "Day starts (guests)", normal.ds)}
+        ${own ? field("guest_night_start", "n", "mdi:weather-night", "Guest Night starts") : field("", "n", "mdi:weather-night", "Guest Night starts", normal.ns)}
+      </div>`;
+    }
+
+    const p = m.active.get(unit[0]);
+    const pname = this._config.profiles.find((x) => x.id === p)?.name || titleCase(p);
     return `<div class="row">
       <div class="rn">${this._nameHtml(unit)}<span class="cur">${[this._curHtml(unit), `now: ${esc(pname)}`].filter(Boolean).join(" · ")}</span></div>
       ${field("day_start", "d", "mdi:weather-sunny", "Day starts")}${field("night_start", "n", "mdi:weather-night", "Night starts")}

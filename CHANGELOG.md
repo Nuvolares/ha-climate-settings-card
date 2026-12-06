@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2026-12-06
+
+- Guest Mode times per thermostat: the Schedule tab has a **Normal / Guest Mode** switch. In Guest Mode each thermostat is either "Same as normal" (inherits its normal times) or has "Own guest times" (its own Day starts / Guest Night starts while Guest Mode is on).
+- New helpers: `input_boolean.climate_{room}_guest_own_times` and `input_datetime.climate_{room}_guest_day_start` / `_guest_night_start`. Switching "Own guest times" on fills the guest times with the normal ones.
+- Linking also copies the guest times and the switch.
+
 ## 0.2.1 — 2026-12-06
 
 - The popup is larger on desktops and tablets (up to 640 px wide) with bigger buttons, text and time fields. On phones it stays a compact bottom sheet.
