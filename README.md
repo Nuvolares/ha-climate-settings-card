@@ -20,7 +20,7 @@ The card only edits Home Assistant helpers. A script (example included) applies 
   - On phones the popup opens as a bottom sheet.
 - **Guest Mode times:** on the Schedule tab, switch to "Guest Mode" and decide per thermostat: "Same as normal" or "Own guest times".
 - **Linking:** the 🔗 button shows checkboxes. Pick two or more thermostats and press "Link selected". The first one's temperatures and times are copied to the others. The links are stored in a text helper, so every device sees the same thing.
-- Follows your HA theme (light/dark). The card version is shown in the corner.
+- Follows your HA theme (light/dark). The version can be shown in the corner with `show_version: true`.
 
 ## Helpers it uses
 
@@ -80,6 +80,7 @@ Without `rooms`, the card finds rooms from the helper names (`input_number.clima
 | `profiles` | day, night, guest | `id`, `name`, `icon` |
 | `min_gap` | `2` | Minimum degrees between Heat to and Cool to |
 | `show_current` | `true` | Show each room's current temperature |
+| `show_version` | `false` | Show the card version in the corner |
 | `entity_pattern` | `input_number.climate_{profile}_{room}_{bound}` | |
 | `time_pattern` | `input_datetime.climate_{room}_{edge}` | |
 | `schedule` | `day_start: "06:00"`, `night_start: "20:00"` | Used when a thermostat has no time helpers |

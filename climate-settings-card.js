@@ -13,7 +13,7 @@
  *   input_text.climate_links                        e.g. "bedroom+basement"
  */
 
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 const CARD = "climate-settings-card";
 
 export const DEFAULT_PATTERN = "input_number.climate_{profile}_{room}_{bound}";
@@ -35,6 +35,7 @@ const DEFAULTS = {
   links_entity: "input_text.climate_links",
   min_gap: 2,
   show_current: true,
+  show_version: false,
   schedule: { day_start: "06:00", night_start: "20:00" }, // used when a thermostat has no time helpers
 };
 const SAVE_DELAY = 900; // ms after the last tap before a temperature is saved
@@ -849,7 +850,7 @@ class ClimateSettingsCard extends Base {
     const full = this._config.display === "full";
     if (!this.shadowRoot) {
       this.attachShadow({ mode: "open" });
-      this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card><div class="root"></div><div class="ver">v${VERSION}</div></ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card><div class="root"></div>${this._verHtml()}</ha-card>`;
       this._bindRoot(this.shadowRoot.querySelector(".root"));
     }
     this.shadowRoot.querySelector("ha-card").className = full ? "full" : "t";
@@ -865,7 +866,7 @@ class ClimateSettingsCard extends Base {
       host.setAttribute("data-card", CARD);
       host.style.cssText = "position:fixed;inset:0;z-index:1000";
       const sr = host.attachShadow({ mode: "open" });
-      sr.innerHTML = `<style>${CSS}${POP_CSS}</style><div class="back"></div><div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(this._config.title)}"><div class="panel"></div><div class="ver">v${VERSION}</div></div>`;
+      sr.innerHTML = `<style>${CSS}${POP_CSS}</style><div class="back"></div><div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(this._config.title)}"><div class="panel"></div>${this._verHtml()}</div>`;
       sr.querySelector(".back").addEventListener("click", () => this._close());
       this._bindRoot(sr.querySelector(".dlg"));
       document.body.appendChild(host);
@@ -873,6 +874,10 @@ class ClimateSettingsCard extends Base {
       this._pop = host;
     }
     return this._pop.shadowRoot.querySelector(".panel");
+  }
+
+  _verHtml() {
+    return this._config.show_version ? `<div class="ver">v${VERSION}</div>` : "";
   }
 
   _unitName(unit) {
@@ -1071,6 +1076,7 @@ const SCHEMA = [
       { name: "show_current", selector: { boolean: {} } },
     ],
   },
+  { name: "show_version", selector: { boolean: {} } },
 ];
 const LABELS = {
   title: "Title",
@@ -1082,6 +1088,7 @@ const LABELS = {
   links_entity: "Text helper that stores linked thermostats (optional)",
   min_gap: "Minimum gap between Heat to and Cool to",
   show_current: "Show current room temperature",
+  show_version: "Show the card version in the corner",
 };
 
 class ClimateSettingsCardEditor extends Base {
@@ -1108,7 +1115,7 @@ class ClimateSettingsCardEditor extends Base {
       });
       const note = document.createElement("p");
       note.style.cssText = "color:var(--secondary-text-color);font-size:.85rem;margin:12px 0 0";
-      note.textContent = "Thermostats are found from your helper names. To set their order, names or climate entities, add 'rooms:' in YAML (see the README).";
+      note.textContent = `Thermostats are found from your helper names. To set their order, names or climate entities, add 'rooms:' in YAML (see the README). Climate Settings Card v${VERSION}`;
       this.append(this._form, note);
     }
     this._form.hass = this._hass;
@@ -1121,6 +1128,7 @@ class ClimateSettingsCardEditor extends Base {
       links_entity: DEFAULTS.links_entity,
       min_gap: DEFAULTS.min_gap,
       show_current: true,
+      show_version: false,
       ...this._config,
     };
   }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-12-06
+
+- The version number is no longer shown in the corner of the card and popup. Turn it back on with `show_version: true` (also in the editor). The card editor always shows the version at the bottom.
+
 ## 0.3.0 — 2026-12-06
 
 - Guest Mode times per thermostat: the Schedule tab has a **Normal / Guest Mode** switch. In Guest Mode each thermostat is either "Same as normal" (inherits its normal times) or has "Own guest times" (its own Day starts / Guest Night starts while Guest Mode is on).
