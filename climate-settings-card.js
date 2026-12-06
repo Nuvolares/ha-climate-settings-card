@@ -13,7 +13,7 @@
  *   input_text.climate_links                        e.g. "bedroom+basement"
  */
 
-const VERSION = "0.2.0";
+const VERSION = "0.2.1";
 const CARD = "climate-settings-card";
 
 export const DEFAULT_PATTERN = "input_number.climate_{profile}_{room}_{bound}";
@@ -286,6 +286,44 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-col
   background: var(--primary-text-color); color: var(--cd-card); box-shadow: 0 6px 20px rgba(0,0,0,.25); animation: rise .18s ease; }
 .toast.bad { background: var(--error-color, #db4437); color: #fff; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+/* Roomy layout when there's space (desktop / tablet popup, wide full cards). */
+@container (min-width: 540px) {
+  .hd { min-height: 42px; gap: 8px; }
+  .hd > ha-icon { --mdc-icon-size: 26px; }
+  .ttl { font-size: 1.25rem; }
+  .chip { height: 36px; padding: 0 14px 0 10px; border-radius: 18px; font-size: .92rem; }
+  .chip ha-icon { --mdc-icon-size: 19px; }
+  .ib { width: 42px; height: 42px; }
+  .ib ha-icon { --mdc-icon-size: 25px; }
+  .seg { margin: 14px 0 8px; padding: 4px; border-radius: 14px; }
+  .sg { height: 40px; border-radius: 11px; font-size: .95rem; gap: 7px; }
+  .sg ha-icon { --mdc-icon-size: 19px; }
+  .sg.ico { flex-basis: 56px; }
+  .sg .dot { width: 7px; height: 7px; top: 6px; right: 8px; }
+  .row { padding: 11px 0; gap: 12px; }
+  .nm { font-size: 1.08rem; gap: 6px; }
+  .nm ha-icon { --mdc-icon-size: 17px; }
+  .cur { font-size: .84rem; gap: 6px; min-height: 18px; }
+  .ac { width: 8px; height: 8px; }
+  .now { font-size: .68rem; line-height: 16px; padding: 0 6px; }
+  .st { height: 46px; border-radius: 23px; }
+  .sb { width: 44px; height: 46px; border-radius: 23px; }
+  .sb ha-icon { --mdc-icon-size: 21px; }
+  .sv { min-width: 64px; font-size: 1.2rem; gap: 3px; }
+  .sv ha-icon { --mdc-icon-size: 18px; }
+  .tm { height: 46px; border-radius: 23px; padding: 0 8px 0 14px; gap: 6px; }
+  .tm ha-icon { --mdc-icon-size: 19px; }
+  .tm input { font-size: 1.08rem; width: 7.6em; }
+  .ck { width: 44px; height: 44px; }
+  .ck ha-icon { --mdc-icon-size: 27px; }
+  .pill { height: 40px; padding: 0 18px; border-radius: 20px; font-size: .95rem; }
+  .pill ha-icon { --mdc-icon-size: 19px; }
+  .hint { font-size: .92rem; margin: 12px 2px 6px; }
+  .legend { font-size: .82rem; gap: 6px 18px; padding-top: 10px; }
+  .legend ha-icon { --mdc-icon-size: 16px; }
+  .ft { padding-top: 12px; gap: 10px; }
+  .toast { font-size: .92rem; padding: 10px 14px; }
+}
 @container (max-width: 380px) {
   .sv ha-icon, .sg:not(.ico) ha-icon, .tm ha-icon { display: none; }
   .sb { width: 26px; }
@@ -302,9 +340,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-col
 const POP_CSS = `
 .back { position: fixed; inset: 0; background: rgba(0,0,0,.45); animation: fade .15s ease; }
 .dlg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box;
-  width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow: auto;
+  width: min(640px, calc(100vw - 48px)); max-height: calc(100vh - 48px); overflow: auto;
   background: var(--cd-card); color: var(--primary-text-color); border-radius: var(--ha-card-border-radius, 16px);
-  padding: 12px 14px 16px; box-shadow: 0 12px 40px rgba(0,0,0,.35); container-type: inline-size;
+  padding: clamp(12px, 3vw, 22px) clamp(14px, 3.2vw, 26px) clamp(16px, 3.2vw, 26px); box-shadow: 0 12px 40px rgba(0,0,0,.35); container-type: inline-size;
   font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, sans-serif)); animation: fade .18s ease; }
 @media (max-width: 600px) {
   .dlg { top: auto; bottom: 0; left: 0; transform: none; width: 100%; max-height: 88vh; border-radius: 18px 18px 0 0;

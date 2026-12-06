@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-06
+
+- The popup is larger on desktops and tablets (up to 640 px wide) with bigger buttons, text and time fields. On phones it stays a compact bottom sheet.
+
 ## 0.2.0 — 2026-12-06
 
 - The tile is now a simple button by default: just the icon and the name, sized 4×2 in sections dashboards. Tap it to open the popup.
