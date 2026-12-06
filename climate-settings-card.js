@@ -13,7 +13,7 @@
  *   input_text.climate_links                        e.g. "bedroom+basement"
  */
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const CARD = "climate-settings-card";
 
 export const DEFAULT_PATTERN = "input_number.climate_{profile}_{room}_{bound}";
@@ -28,6 +28,7 @@ const DEFAULTS = {
   title: "Climate Settings",
   icon: "mdi:home-thermometer-outline",
   display: "tile",
+  show_info: false, // tile: false = button (icon + name), true = row with profile and temperatures
   entity_pattern: DEFAULT_PATTERN,
   time_pattern: DEFAULT_TIME_PATTERN,
   links_entity: "input_text.climate_links",
@@ -192,7 +193,15 @@ const CSS = `
   --cd-soft: color-mix(in srgb, var(--primary-text-color) 7%, transparent);
   --cd-card: var(--ha-card-background, var(--card-background-color, #fff));
 }
-ha-card { position: relative; overflow: hidden; container-type: inline-size; }
+:host { display: block; height: 100%; }
+ha-card { position: relative; overflow: hidden; container-type: inline-size; height: 100%; box-sizing: border-box; }
+/* button (default tile) */
+.btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 100%; min-height: 112px;
+  padding: 12px; box-sizing: border-box; text-align: center; transition: background .15s; }
+.btn:hover { background: var(--cd-soft); }
+.btn:active { background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+.btn ha-icon { --mdc-icon-size: 40px; color: var(--primary-color); }
+.btn .tn { font-size: .95rem; font-weight: 500; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 ha-card.full { padding: 10px 12px 8px; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
@@ -372,11 +381,14 @@ class ClimateSettingsCard extends Base {
   }
 
   getCardSize() {
-    return this._config?.display === "full" ? 2 + (this._units.length || 3) : 1;
+    if (this._config?.display === "full") return 2 + (this._units.length || 3);
+    return this._config?.show_info ? 1 : 2;
   }
 
   getGridOptions() {
-    return this._config?.display === "full" ? { columns: 12, min_columns: 6, rows: "auto" } : { columns: 6, min_columns: 4, rows: 1 };
+    if (this._config?.display === "full") return { columns: 12, min_columns: 6, rows: "auto" };
+    if (this._config?.show_info) return { columns: 6, min_columns: 4, rows: 1 };
+    return { columns: 4, rows: 2, min_columns: 2, min_rows: 1 };
   }
 
   /* ---------------- model ---------------- */
@@ -755,6 +767,9 @@ class ClimateSettingsCard extends Base {
 
   _tileHtml({ rooms, guest, active }) {
     const c = this._config;
+    if (!c.show_info) {
+      return `<button class="btn" data-act="open" aria-haspopup="dialog" title="${esc(c.title)}"><ha-icon icon="${esc(c.icon)}"></ha-icon><span class="tn">${esc(c.title)}</span></button>`;
+    }
     const names = [...new Set(rooms.map((r) => active.get(r.id)))].map((id) => c.profiles.find((p) => p.id === id)?.name || titleCase(id));
     const temps = [];
     let action = "";
@@ -903,6 +918,7 @@ const SCHEMA = [
   { name: "title", selector: { text: {} } },
   { name: "icon", selector: { icon: {} } },
   { name: "display", selector: { select: { mode: "dropdown", options: [{ value: "tile", label: "Tile (opens a popup)" }, { value: "full", label: "Full card" }] } } },
+  { name: "show_info", selector: { boolean: {} } },
   { name: "guest_mode", selector: { entity: { domain: "input_boolean" } } },
   { name: "apply_script", selector: { entity: { domain: "script" } } },
   { name: "links_entity", selector: { entity: { domain: "input_text" } } },
@@ -919,6 +935,7 @@ const LABELS = {
   title: "Title",
   icon: "Icon",
   display: "Display",
+  show_info: "Tile: show profile and temperatures (off = simple button)",
   guest_mode: "Guest mode toggle (optional)",
   apply_script: "Apply script (optional)",
   links_entity: "Text helper that stores linked thermostats (optional)",
@@ -959,6 +976,7 @@ class ClimateSettingsCardEditor extends Base {
       title: DEFAULTS.title,
       icon: DEFAULTS.icon,
       display: DEFAULTS.display,
+      show_info: false,
       links_entity: DEFAULTS.links_entity,
       min_gap: DEFAULTS.min_gap,
       show_current: true,

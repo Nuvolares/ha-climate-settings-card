@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 — 2026-12-06
+
+- The tile is now a simple button by default: just the icon and the name, sized 4×2 in sections dashboards. Tap it to open the popup.
+- New `show_info` option (also in the editor): `true` brings back the row with the profile in use and the room temperatures.
+
 ## 0.1.0 — 2026-12-06
 
 - First version: a tile that opens a popup with Day / Night / Guest Night temperatures and a Schedule tab (Day starts / Night starts) for each thermostat.

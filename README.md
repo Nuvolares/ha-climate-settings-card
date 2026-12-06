@@ -11,7 +11,7 @@ The card only edits Home Assistant helpers. A script (example included) applies 
 
 ## Features
 
-- **Tile:** the profile in use now, Guest Mode, and the current temperature in each room. The icon turns orange while heating and blue while cooling.
+- **Button:** a simple 4×2 button with the icon and name. Tap it to open the popup. With `show_info: true` it becomes a row that shows the profile in use, Guest Mode and the room temperatures instead.
 - **Popup:**
   - Tabs for Day, Night, Guest Night and Schedule. A dot marks the profile in use now, and each row shows "now" when that thermostat is on the selected profile.
   - +/- steppers. Values are saved shortly after your last tap, and Heat to always stays `min_gap` degrees below Cool to.
@@ -69,7 +69,8 @@ Without `rooms`, the card finds rooms from the helper names (`input_number.clima
 |---|---|---|
 | `title` | `Climate Settings` | |
 | `icon` | `mdi:home-thermometer-outline` | |
-| `display` | `tile` | `tile` = tile + popup, `full` = everything in the card |
+| `display` | `tile` | `tile` = button + popup, `full` = everything in the card |
+| `show_info` | `false` | Tile only: `true` shows the profile in use and room temperatures instead of a plain button |
 | `guest_mode` | – | `input_boolean` shown as the Guests chip |
 | `apply_script` | – | Script run by "Apply now" |
 | `links_entity` | `input_text.climate_links` | Linking is hidden if this helper doesn't exist |

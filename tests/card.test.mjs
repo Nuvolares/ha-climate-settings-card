@@ -109,8 +109,17 @@ test("config validation", () => {
   assert.equal(normalizeConfig({}).title, "Climate Settings");
 });
 
-test("tile shows title, profiles and temperatures", () => {
+test("default tile is a button with icon and name only, 4x2", () => {
   const card = makeCard();
+  const html = card._tileHtml(card._model());
+  assert.match(html, /class="btn"/);
+  assert.match(html, /Climate Settings/);
+  assert.doesNotMatch(html, /70°/);
+  assert.deepEqual(card.getGridOptions(), { columns: 4, rows: 2, min_columns: 2, min_rows: 1 });
+});
+
+test("show_info tile shows title, profiles and temperatures", () => {
+  const card = makeCard({ show_info: true });
   const html = card._tileHtml(card._model());
   assert.match(html, /Climate Settings/);
   assert.match(html, /Living Room 70°/);
