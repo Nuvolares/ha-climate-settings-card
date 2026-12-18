@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- The tile (show_info: true) now looks and sizes exactly like a Home Assistant tile card: one row, 36px round icon, 14px name, 12px status line, no chevron.
+
 ## 0.3.1 — 2026-12-06
 
 - The version number is no longer shown in the corner of the card and popup. Turn it back on with `show_version: true` (also in the editor). The card editor always shows the version at the bottom.

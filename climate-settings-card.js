@@ -13,7 +13,7 @@
  *   input_text.climate_links                        e.g. "bedroom+basement"
  */
 
-const VERSION = "0.3.1";
+const VERSION = "0.3.2";
 const CARD = "climate-settings-card";
 
 export const DEFAULT_PATTERN = "input_number.climate_{profile}_{room}_{bound}";
@@ -207,19 +207,17 @@ ha-card { position: relative; overflow: hidden; container-type: inline-size; hei
 ha-card.full { padding: 10px 12px 8px; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
-/* tile */
-.tile { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 10px 12px; text-align: left; box-sizing: border-box; }
-.tile:hover { background: var(--cd-soft); }
+/* tile: same size and layout as Home Assistant's tile card */
+.tile { display: flex; align-items: center; gap: 10px; width: 100%; height: 100%; min-height: 56px; padding: 10px; text-align: left; box-sizing: border-box; }
 .ti { --tc: var(--primary-color); width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none;
-  background: color-mix(in srgb, var(--tc) 18%, transparent); color: var(--tc); }
+  background: color-mix(in srgb, var(--tc) 20%, transparent); color: var(--tc); transition: background .15s; }
+.ti ha-icon { --mdc-icon-size: 24px; }
+.tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tn { font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: .1px; color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsub { font-size: 12px; font-weight: 400; line-height: 16px; letter-spacing: .4px; color: var(--primary-text-color); opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ti.heating { --tc: var(--cd-heat); }
 .ti.cooling { --tc: var(--cd-cool); }
-.ti ha-icon { --mdc-icon-size: 22px; }
-.tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.tn { font-weight: 600; font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tsub { font-size: .78rem; color: var(--cd-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tsub b { font-weight: 600; color: var(--primary-text-color); }
-.tile > .chev { --mdc-icon-size: 20px; color: var(--cd-muted); flex: none; }
+.tsub b { font-weight: 500; }
 /* panel */
 .hd { display: flex; align-items: center; gap: 6px; min-height: 32px; }
 .hd > ha-icon { --mdc-icon-size: 20px; color: var(--primary-color); flex: none; }
@@ -901,7 +899,6 @@ class ClimateSettingsCard extends Base {
     return `<button class="tile" data-act="open" aria-haspopup="dialog" title="${esc(c.title)}">
       <span class="ti ${esc(action)}"><ha-icon icon="${esc(c.icon)}"></ha-icon></span>
       <span class="tx"><span class="tn">${esc(c.title)}</span><span class="tsub">${sub || "Tap to change settings"}</span></span>
-      <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
     </button>`;
   }
 
