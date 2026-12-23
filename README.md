@@ -21,6 +21,7 @@ The card only edits Home Assistant helpers. A script (example included) applies 
 - **Guest Mode times:** on the Schedule tab, switch to "Guest Mode" and decide per thermostat: "Same as normal" or "Own guest times".
 - **Doors & windows:** turn a thermostat off when a door or window on its floor stays open, and back on after everything is closed. Both delays are set in the card.
 - **Humidity:** let the AC dry the air when it gets too humid, for example from 60% down to 55%.
+- **Away Protection:** limits for an empty house (too cold, too hot, too humid), run and rest times, and what it is doing now.
 - **Linking:** the 🔗 button shows checkboxes. Pick two or more thermostats and press "Link selected". The first one's temperatures and times are copied to the others. The links are stored in a text helper, so every device sees the same thing.
 - Follows your HA theme (light/dark). The version can be shown in the corner with `show_version: true`.
 
@@ -33,6 +34,7 @@ The card only edits Home Assistant helpers. A script (example included) applies 
 | Guest Mode times | `input_boolean.climate_{room}_guest_own_times` (on = own times) and `input_datetime.climate_{room}_guest_day_start` / `_guest_night_start` |
 | Doors & windows | `binary_sensor.climate_{room}_openings` (a group of that floor's sensors), `input_boolean.climate_{room}_open_pause`, `input_number.climate_{room}_open_delay` / `_close_delay` (minutes) |
 | Humidity | `input_boolean.climate_{room}_dry`, `input_number.climate_{room}_humid_start` / `_humid_target` (%). The reading comes from the thermostat's `current_humidity` |
+| Away Protection | `input_boolean.away_protection`, `input_number.away_protection_{setting}` (`cold_start`, `cold_target`, `hot_start`, `hot_target`, `humid_start`, `humid_target`, `hard_cold`, `hard_hot`, `hard_humid`, `max_run_hours`, `rest_hours`, `away_hours`), `input_datetime.away_protection_away_since`, `input_select.away_protection_{room}_state` |
 | Set by the automations | `input_boolean.climate_{room}_paused` / `_drying` |
 | Links | `input_text.climate_links` (e.g. `bedroom+basement`) |
 
@@ -90,6 +92,7 @@ Without `rooms`, the card finds rooms from the helper names (`input_number.clima
 | `time_pattern` | `input_datetime.climate_{room}_{edge}` | |
 | `openings_pattern` | `binary_sensor.climate_{room}_openings` | |
 | `setting_pattern` | `climate_{room}_{setting}` | Names of the Doors & windows and Humidity helpers |
+| `away_prefix` | `away_protection` | Start of the Away Protection helper names |
 | `schedule` | `day_start: "06:00"`, `night_start: "20:00"` | Used when a thermostat has no time helpers |
 
 ## How the profile is chosen

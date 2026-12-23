@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0 — 2026-12-23
+
+- New **Away Protection** tab: switch it on or off and set when an empty house counts as too cold, too hot or too humid, the emergency limits, the longest run, the rest between runs and how long the house must be empty. It also shows what Away Protection is doing now.
+
 ## 0.4.0 — 2026-12-23
 
 - New **Doors & windows** tab: per thermostat, turn heating and AC off when a door or window stays open, and back on after it's closed. You set both delays. The tab shows what is open.
