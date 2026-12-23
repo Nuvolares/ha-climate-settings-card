@@ -305,7 +305,7 @@ test("doors & windows tab: status per thermostat", () => {
   card._tab = "openings";
   let html = card._panelHtml(card._model(), true);
   assert.match(html, /All closed \(1 sensor\)/);
-  assert.match(html, /No door or window sensors here yet/);
+  assert.match(html, /No sensors chosen yet/);
   assert.match(html, /5<small>min/);
   card.hass.states["binary_sensor.back_door"].state = "on";
   card.hass.states["input_select.climate_living_room_status"].state = "paused";
@@ -393,4 +393,82 @@ test("protection steppers and switch save, and the limits stay in order", async 
   card._stepProt("humid_start", -1); // 59 would be closer than 3 to 57
   await tick();
   assert.equal(c.length, before);
+});
+
+/** Several sensors, areas and a fake config flow API. */
+function withSensors(card, { admin = true, fail = false } = {}) {
+  withGuard(card);
+  const h = card.hass;
+  const bs = (id, name, cls, state = "off") => (h.states[`binary_sensor.${id}`] = { state, attributes: { friendly_name: name, device_class: cls } });
+  bs("back_door", "Back Door", "door");
+  bs("bed_window", "Bed Window", "window", "on");
+  bs("attic_window", "Attic Window", "window");
+  bs("hidden_door", "Hidden Door", "door");
+  bs("motion", "Motion", "motion");
+  h.user = { is_admin: admin };
+  h.areas = { up: { name: "Master Bedroom", floor_id: "second" }, down: { name: "Kitchen", floor_id: "first" } };
+  h.devices = { d1: { area_id: "up" } };
+  h.entities = { "climate.bedroom_thermostat": { area_id: "up" }, "binary_sensor.bed_window": { device_id: "d1" }, "binary_sensor.back_door": { area_id: "down" }, "binary_sensor.hidden_door": { hidden: true } };
+  h.api = [];
+  h.callWS = async () => ({ platform: "group", config_entry_id: "entry1" });
+  h.callApi = async (method, path, data) => {
+    h.api.push([method, path, data]);
+    if (fail && data?.entities) throw { body: { message: "nope" } };
+    return data?.entities ? { type: "create_entry" } : { flow_id: "f1", data_schema: [{ name: "all", description: { suggested_value: true } }] };
+  };
+  card._tab = "openings";
+  return card;
+}
+
+test("sensors page lists the choices: chosen, same floor, others", () => {
+  const card = withSensors(makeCard());
+  assert.match(card._panelHtml(card._model(), true), /data-act="sensors" data-id="bedroom"/);
+  assert.deepEqual(card._sensorChoices("bedroom"), ["binary_sensor.bed_window", "binary_sensor.attic_window", "binary_sensor.back_door"]);
+  assert.equal(card._sensorChoices("living_room")[0], "binary_sensor.back_door");
+  card._editSensors("bedroom");
+  const html = card._panelHtml(card._model(), true);
+  assert.match(html, /Master Bedroom/);
+  assert.match(html, /Kitchen · also pauses Living Room/);
+  assert.match(html, /data-act="sensors-save" disabled/); // nothing changed yet
+  card._toggleSensor("binary_sensor.bed_window");
+  card._editSensors("living_room"); // unsaved ticks are not thrown away
+  assert.equal(card._sensors.room, "bedroom");
+  assert.match(card._toast.text, /Save Bedroom first/);
+});
+
+test("sensors page changes the existing group and keeps its other options", async () => {
+  const card = withSensors(makeCard());
+  card._editSensors("living_room");
+  card._toggleSensor("binary_sensor.attic_window");
+  await card._saveSensors();
+  assert.deepEqual(card.hass.api, [
+    ["POST", "config/config_entries/options/flow", { handler: "entry1" }],
+    ["POST", "config/config_entries/options/flow/f1", { entities: ["binary_sensor.back_door", "binary_sensor.attic_window"], hide_members: false, all: true }],
+  ]);
+  assert.equal(card._sensors, null);
+});
+
+test("sensors page creates the group when a thermostat has none", async () => {
+  const card = withSensors(makeCard());
+  card._editSensors("bedroom");
+  card._toggleSensor("binary_sensor.bed_window");
+  await card._saveSensors();
+  assert.deepEqual(card.hass.api.at(-1)[2], { name: "Climate Bedroom Openings", entities: ["binary_sensor.bed_window"], hide_members: false, all: false });
+});
+
+test("sensors page: errors keep the choice, non-admins can only look, empty group", async () => {
+  const card = withSensors(makeCard(), { fail: true });
+  card._editSensors("living_room");
+  card._toggleSensor("binary_sensor.attic_window");
+  await card._saveSensors();
+  assert.match(card._toast.text, /nope/);
+  assert.ok(card._sensors.draft.has("binary_sensor.attic_window"));
+  assert.equal(card.hass.api.at(-1)[0], "DELETE");
+  const guest = withSensors(makeCard(), { admin: false });
+  guest._editSensors("living_room");
+  const html = guest._panelHtml(guest._model(), true);
+  assert.match(html, /Only an administrator/);
+  assert.doesNotMatch(html, /sensors-save/);
+  guest.hass.states["binary_sensor.climate_living_room_openings"] = { state: "unavailable", attributes: {} };
+  assert.deepEqual(guest._openings("living_room"), []);
 });

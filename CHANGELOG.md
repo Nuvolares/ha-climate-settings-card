@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0 — 2026-12-23
+
+- **Sensors** button on the Doors & windows tab: see which door and window sensors can pause each thermostat, and add or remove them. The choice is saved in the thermostat's group helper, which is created if it doesn't exist. Only administrator accounts can change it.
+
 ## 0.6.0 — 2026-12-23
 
 - One **Protection** tab replaces the Humidity and Away Protection tabs. The same limits (too cold, too hot, too humid) apply at home and away, and it shows what each floor is doing.

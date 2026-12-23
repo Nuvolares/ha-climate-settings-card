@@ -19,7 +19,7 @@ The card only edits Home Assistant helpers. A script (example included) applies 
   - Guest Mode toggle and an "Apply now" button.
   - On phones the popup opens as a bottom sheet.
 - **Guest Mode times:** on the Schedule tab, switch to "Guest Mode" and decide per thermostat: "Same as normal" or "Own guest times".
-- **Doors & windows:** turn a thermostat off when a door or window on its floor stays open, and back on after everything is closed. Both delays are set in the card.
+- **Doors & windows:** turn a thermostat off when a door or window on its floor stays open, and back on after everything is closed. Both delays are set in the card. The **Sensors** button shows which doors and windows count for each thermostat and lets an administrator add or remove them.
 - **Protection:** one set of limits for too cold, too hot and too humid, at home and away. It also shows what each floor is doing now.
 - **Linking:** the 🔗 button shows checkboxes. Pick two or more thermostats and press "Link selected". The first one's temperatures and times are copied to the others. The links are stored in a text helper, so every device sees the same thing.
 - Follows your HA theme (light/dark). The version can be shown in the corner with `show_version: true`.

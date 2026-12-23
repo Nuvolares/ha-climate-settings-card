@@ -17,7 +17,7 @@
  *   input_select.climate_{room}_status              set by the automation
  */
 
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 const CARD = "climate-settings-card";
 
 export const DEFAULT_PATTERN = "input_number.climate_{profile}_{room}_{bound}";
@@ -48,6 +48,7 @@ export const ROOM_SETTINGS = {
   open_delay: "input_number", // minutes open before turning off
   close_delay: "input_number", // minutes closed before turning back on
 };
+const OPENING_CLASSES = ["door", "window", "garage_door", "opening"]; // sensors offered on the Sensors page
 const DEFAULTS = {
   title: "Climate Settings",
   icon: "mdi:home-thermometer-outline",
@@ -308,6 +309,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-col
 .info.warn { color: var(--warning-color, #ffa600); }
 .info.dry { color: var(--cd-cool); }
 .info.heat { color: var(--cd-heat); }
+.sbt { margin-left: auto; flex: none; display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px 0 7px; border-radius: 13px; background: var(--cd-soft); color: var(--primary-color); font-size: .74rem; font-weight: 600; }
+.row.off .sbt { opacity: 1; }
+.row.sn { width: 100%; text-align: left; }
+.row.sn:disabled { cursor: default; }
+.sn .info { grid-column: auto; }
+.ft.sticky { position: sticky; bottom: 0; padding: 10px 0; background: var(--cd-card); }
 .fls { margin-top: 8px; padding: 8px 12px; border-radius: 12px; background: var(--cd-soft); display: grid; grid-template-columns: auto auto 1fr; gap: 6px 12px; align-items: center; font-size: .78rem; }
 .fl { display: contents; }
 .fl b { font-weight: 500; }
@@ -368,6 +375,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-col
   .sv ha-icon { --mdc-icon-size: 18px; }
   .st.set .sv { min-width: 78px; }
   .info { font-size: .88rem; }
+  .sbt { height: 34px; border-radius: 17px; padding: 0 14px 0 10px; font-size: .88rem; }
   .fls { font-size: .95rem; padding: 12px 16px; gap: 9px 20px; }
   .info ha-icon { --mdc-icon-size: 18px; }
   .tm { height: 46px; border-radius: 23px; padding: 0 8px 0 14px; gap: 6px; }
@@ -431,6 +439,7 @@ class ClimateSettingsCard extends Base {
     this._open = false;
     this._pop = null;
     this._linkMode = false;
+    this._sensors = null; // Sensors page: { room, draft, saving }
     this._picked = new Set(); // first room id of each picked row
     this._units = [];
     this._pending = new Map(); // entity_id → value not yet confirmed by HA
@@ -614,7 +623,29 @@ class ClimateSettingsCard extends Base {
     const g = this._hass?.states[id];
     if (!g) return [];
     const m = g.attributes?.entity_id;
-    return Array.isArray(m) ? m : [id];
+    if (Array.isArray(m)) return m;
+    return g.state === "unavailable" ? [] : [id]; // a group without members is unavailable
+  }
+
+  _areaOf(id) {
+    const e = this._hass.entities?.[id];
+    return this._hass.areas?.[e?.area_id || this._hass.devices?.[e?.device_id]?.area_id];
+  }
+
+  _friendly(id) {
+    return this._hass.states[id]?.attributes?.friendly_name || id;
+  }
+
+  /** Every door and window sensor to choose from: chosen ones first, then the thermostat's own floor, then the rest. */
+  _sensorChoices(room) {
+    const chosen = this._openings(room);
+    const floor = this._areaOf(this._room(room).climate)?.floor_id;
+    const found = Object.keys(this._hass.states).filter((id) => {
+      const a = this._hass.states[id].attributes || {};
+      return id.startsWith("binary_sensor.") && OPENING_CLASSES.includes(a.device_class) && !Array.isArray(a.entity_id) && !this._hass.entities?.[id]?.hidden;
+    });
+    const rank = (id) => (chosen.includes(id) ? 0 : floor && this._areaOf(id)?.floor_id === floor ? 1 : 2);
+    return [...new Set([...chosen, ...found])].sort((a, b) => rank(a) - rank(b) || this._friendly(a).localeCompare(this._friendly(b), undefined, { numeric: true }));
   }
 
   _hasGuestTimes(roomIds) {
@@ -829,6 +860,61 @@ class ClimateSettingsCard extends Base {
     this._render();
   }
 
+  _editSensors(room) {
+    if (this._sensors?.room === room) return;
+    if (this._sensors && this._sensorsChanged()) return this._say(`Save ${this._room(this._sensors.room).name} first, or tap Back to discard`, true);
+    this._sensors = { room, draft: new Set(this._openings(room)), saving: false };
+    this._render();
+  }
+
+  _toggleSensor(id) {
+    const e = this._sensors;
+    if (!e || e.saving) return;
+    if (!e.draft.delete(id)) e.draft.add(id);
+    this._render();
+  }
+
+  _sensorsChanged() {
+    const { room, draft } = this._sensors;
+    const now = this._openings(room);
+    return now.length !== draft.size || now.some((id) => !draft.has(id));
+  }
+
+  /** Save the chosen sensors into the thermostat's group helper; the group is created when it doesn't exist yet. */
+  async _saveSensors() {
+    const e = this._sensors;
+    if (!e || e.saving || !this._sensorsChanged()) return;
+    e.saving = true;
+    this._render();
+    const api = (path, data) => this._hass.callApi("POST", `config/config_entries/${path}`, data);
+    const gid = this._openingsId(e.room);
+    const entities = [...e.draft];
+    let cancel;
+    try {
+      let res;
+      if (this._hass.states[gid]) {
+        const reg = await this._hass.callWS({ type: "config/entity_registry/get", entity_id: gid });
+        if (reg.platform !== "group" || !reg.config_entry_id) throw new Error(`${gid} is not a group helper, change it where it was made`);
+        const f = await api("options/flow", { handler: reg.config_entry_id });
+        cancel = `options/flow/${f.flow_id}`;
+        const keep = (name) => f.data_schema?.find((x) => x.name === name)?.description?.suggested_value ?? false;
+        res = await api(cancel, { entities, hide_members: keep("hide_members"), all: keep("all") });
+      } else {
+        const f = await api("flow", { handler: "group" });
+        cancel = `flow/${f.flow_id}`;
+        await api(cancel, { next_step_id: "binary_sensor" });
+        res = await api(cancel, { name: titleCase(gid.split(".")[1]), entities, hide_members: false, all: false });
+      }
+      if (res.type !== "create_entry") throw new Error("Home Assistant didn't accept the selection");
+      if (this._sensors === e) this._sensors = null;
+      this._say(`${this._room(e.room).name}: ${entities.length} sensor${entities.length === 1 ? "" : "s"} saved`);
+    } catch (err) {
+      e.saving = false;
+      if (cancel) this._hass.callApi("DELETE", `config/config_entries/${cancel}`).catch(() => {});
+      this._say(`Couldn't save the sensors: ${err?.body?.message || err?.message || err}`, true);
+    }
+  }
+
   _pick(u) {
     const key = this._units[u]?.[0];
     if (!key) return;
@@ -922,6 +1008,7 @@ class ClimateSettingsCard extends Base {
     this._open = true;
     this._tab = null; // start on the profile that is in use now
     this._linkMode = false;
+    this._sensors = null; // Sensors page: { room, draft, saving }
     this._render();
   }
 
@@ -929,6 +1016,7 @@ class ClimateSettingsCard extends Base {
     if (!this._open && !this._pop) return;
     this._open = false;
     this._linkMode = false;
+    this._sensors = null; // Sensors page: { room, draft, saving }
     this._picked.clear();
     this._flush();
     this._pop?.remove();
@@ -958,6 +1046,15 @@ class ClimateSettingsCard extends Base {
         return this._stepProt(d.k, Number(d.d));
       case "ptoggle":
         return this._toggleProt();
+      case "sensors":
+        return this._editSensors(d.id);
+      case "sensor":
+        return this._toggleSensor(d.id);
+      case "sensors-save":
+        return this._saveSensors();
+      case "sensors-close":
+        this._sensors = null;
+        return this._render();
       case "toggle":
         return this._toggleSetting(u, d.k);
       case "guest":
@@ -1075,17 +1172,19 @@ class ClimateSettingsCard extends Base {
   _panelHtml(m, popup) {
     const c = this._config;
     const canLink = !!this._linksEntity() && m.rooms.length > 1;
+    const subpage = this._linkMode || !!this._sensors; // a page of its own
     const head = `<div class="hd">
       <ha-icon icon="${esc(c.icon)}"></ha-icon>
-      <span class="ttl">${esc(this._linkMode ? "Link thermostats" : c.title)}</span>
-      ${!this._linkMode && c.guest_mode ? `<button class="chip${m.guest ? " on" : ""}" data-act="guest" title="Guest Mode" aria-pressed="${m.guest}"><ha-icon icon="mdi:account-multiple"></ha-icon><span>Guests</span></button>` : ""}
-      ${canLink ? `<button class="ib${this._linkMode ? " on" : ""}" data-act="links" title="Link thermostats" aria-pressed="${this._linkMode}"><ha-icon icon="mdi:link-variant"></ha-icon></button>` : ""}
-      ${!this._linkMode && c.apply_script ? `<button class="ib" data-act="apply" title="Apply now" aria-label="Apply now"><ha-icon icon="mdi:play-circle-outline"></ha-icon></button>` : ""}
+      <span class="ttl">${esc(this._linkMode ? "Link thermostats" : this._sensors ? "Doors & windows" : c.title)}</span>
+      ${!subpage && c.guest_mode ? `<button class="chip${m.guest ? " on" : ""}" data-act="guest" title="Guest Mode" aria-pressed="${m.guest}"><ha-icon icon="mdi:account-multiple"></ha-icon><span>Guests</span></button>` : ""}
+      ${canLink && !this._sensors ? `<button class="ib${this._linkMode ? " on" : ""}" data-act="links" title="Link thermostats" aria-pressed="${this._linkMode}"><ha-icon icon="mdi:link-variant"></ha-icon></button>` : ""}
+      ${!subpage && c.apply_script ? `<button class="ib" data-act="apply" title="Apply now" aria-label="Apply now"><ha-icon icon="mdi:play-circle-outline"></ha-icon></button>` : ""}
       ${popup ? `<button class="ib x" data-act="close" title="Close" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}
     </div>`;
     if (!m.rooms.length) {
       return `${head}<div class="err">No helpers found. Add <code>rooms:</code> to the card, or create helpers named like <code>${esc(this._entity("day", "living_room", "low"))}</code>.</div>${this._toastHtml()}`;
     }
+    if (this._sensors) return `${head}${this._sensorsHtml(m)}${this._toastHtml()}`;
     if (this._linkMode) return `${head}${this._linkHtml(m)}${this._toastHtml()}`;
 
     const activeIds = new Set(m.active.values());
@@ -1230,14 +1329,15 @@ class ClimateSettingsCard extends Base {
 
   _openRow(unit, i) {
     const all = [...new Set(unit.flatMap((r) => this._openings(r)))];
+    const btn = `<button class="sbt" data-act="sensors" data-id="${esc(unit[0])}" aria-label="${esc(this._unitName(unit))}: sensors"><ha-icon icon="mdi:format-list-checks"></ha-icon>Sensors</button>`;
     const open = all.filter((id) => this._hass.states[id]?.state === "on").map((id) => this._hass.states[id].attributes?.friendly_name || id);
     const dead = all.filter((id) => ["unavailable", "unknown", undefined].includes(this._hass.states[id]?.state)).length;
     const paused = unit.some((r) => this._status(r) === "paused");
     const names = open.length > 3 ? `${open.slice(0, 3).join(", ")} +${open.length - 3}` : open.join(", ");
     let info;
-    if (!all.length) info = `<div class="info"><ha-icon icon="mdi:information-outline"></ha-icon>No door or window sensors here yet</div>`;
-    else if (open.length || paused) info = `<div class="info warn"><ha-icon icon="${paused ? "mdi:pause-circle-outline" : "mdi:window-open-variant"}"></ha-icon>${paused ? "Paused. " : ""}${open.length ? `Open: ${esc(names)}` : "All closed, back on soon"}</div>`;
-    else info = `<div class="info"><ha-icon icon="mdi:check-circle-outline"></ha-icon>All closed (${all.length} sensor${all.length > 1 ? "s" : ""}${dead ? `, ${dead} not responding` : ""})</div>`;
+    if (!all.length) info = `<div class="info"><ha-icon icon="mdi:information-outline"></ha-icon><span>No sensors chosen yet</span>${btn}</div>`;
+    else if (open.length || paused) info = `<div class="info warn"><ha-icon icon="${paused ? "mdi:pause-circle-outline" : "mdi:window-open-variant"}"></ha-icon><span>${paused ? "Paused. " : ""}${open.length ? `Open: ${esc(names)}` : "All closed, back on soon"}</span>${btn}</div>`;
+    else info = `<div class="info"><ha-icon icon="mdi:check-circle-outline"></ha-icon><span>All closed (${all.length} sensor${all.length > 1 ? "s" : ""}${dead ? `, ${dead} not responding` : ""})</span>${btn}</div>`;
     return this._settingRow(unit, i, "open_pause", [
       ["open_delay", "mdi:door-open", "Minutes open before turning off", "<small>min</small>"],
       ["close_delay", "mdi:door-closed", "Minutes closed before turning back on", "<small>min</small>"],
@@ -1294,6 +1394,33 @@ class ClimateSettingsCard extends Base {
       <div class="rn">${this._nameHtml(unit)}<span class="cur">${[this._curHtml(unit), `now: ${esc(pname)}`].filter(Boolean).join(" · ")}</span></div>
       ${field("day_start", "d", "mdi:weather-sunny", "Day starts")}${field("night_start", "n", "mdi:weather-night", "Night starts")}
     </div>`;
+  }
+
+  /** Page to see and choose the door and window sensors of a thermostat. */
+  _sensorsHtml(m) {
+    const { room, draft, saving } = this._sensors;
+    const admin = this._hass.user?.is_admin !== false; // only admins may change helpers in Home Assistant
+    const rooms = m.rooms.length > 1
+      ? `<div class="seg" role="tablist">${m.rooms.map((r) => `<button class="sg${r.id === room ? " on" : ""}" data-act="sensors" data-id="${esc(r.id)}" role="tab" aria-selected="${r.id === room}"${saving ? " disabled" : ""}><span>${esc(r.name)}</span></button>`).join("")}</div>`
+      : "";
+    const rows = this._sensorChoices(room).map((id) => {
+      const on = draft.has(id);
+      const st = this._hass.states[id]?.state;
+      const also = m.rooms.filter((r) => r.id !== room && this._openings(r.id).includes(id)).map((r) => r.name);
+      const info = [this._areaOf(id)?.name, also.length ? `also pauses ${also.join(", ")}` : ""].filter(Boolean).join(" · ");
+      const state = st === "on" ? "open" : st === "off" ? "closed" : "not responding";
+      return `<button class="row lk sn" data-act="sensor" data-id="${esc(id)}" role="checkbox" aria-checked="${on}"${admin && !saving ? "" : " disabled"}>
+        <span class="ck${on ? " on" : ""}"><ha-icon icon="${on ? "mdi:checkbox-marked-circle" : "mdi:checkbox-blank-circle-outline"}"></ha-icon></span>
+        <span class="rn"><span class="nm">${esc(this._friendly(id))}</span><span class="cur">${esc(info || "no area")}</span></span>
+        <span class="info${st === "off" ? "" : " warn"}">${state}</span>
+      </button>`;
+    }).join("");
+    const hint = admin
+      ? `These doors and windows can pause ${esc(this._room(room).name)}. Tap to add or remove, then save.`
+      : `These doors and windows can pause ${esc(this._room(room).name)}. Only an administrator account can change them.`;
+    const save = admin ? `<button class="pill pri" data-act="sensors-save"${saving || !this._sensorsChanged() ? " disabled" : ""}><ha-icon icon="mdi:check"></ha-icon>${saving ? "Saving…" : `Save (${draft.size})`}</button>` : "";
+    return `${rooms}<div class="hint">${hint}</div><div class="rows">${rows || '<div class="err">No door or window sensors found in Home Assistant.</div>'}</div>
+      <div class="ft sticky"><button class="pill" data-act="sensors-close">Back</button>${save}</div>`;
   }
 
   _linkHtml(m) {
