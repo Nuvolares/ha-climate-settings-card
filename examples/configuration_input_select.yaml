@@ -1,0 +1,25 @@
+# One status per thermostat, set by the automation. Don't add 'initial': the status must survive restarts.
+climate_living_room_status:
+  name: Climate – Living Room status
+  options:
+  - normal
+  - paused
+  - heating
+  - cooling
+  - drying
+climate_bedroom_status:
+  name: Climate – Bedroom status
+  options:
+  - normal
+  - paused
+  - heating
+  - cooling
+  - drying
+climate_basement_status:
+  name: Climate – Basement status
+  options:
+  - normal
+  - paused
+  - heating
+  - cooling
+  - drying

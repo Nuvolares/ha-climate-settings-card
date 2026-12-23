@@ -13,9 +13,11 @@
  *   input_text.climate_links                        e.g. "bedroom+basement"
  *   binary_sensor.climate_{room}_openings           group of the doors and windows on that floor
  *   {domain}.climate_{room}_{setting}               see ROOM_SETTINGS
+ *   input_boolean.climate_protection, input_number.climate_protection_{setting}   see PROT_ORDER
+ *   input_select.climate_{room}_status              set by the automation
  */
 
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 const CARD = "climate-settings-card";
 
 export const DEFAULT_PATTERN = "input_number.climate_{profile}_{room}_{bound}";
@@ -27,34 +29,25 @@ export const DEFAULT_PROFILES = [
 ];
 const SCHEDULE_TAB = { id: "schedule", name: "Schedule", icon: "mdi:clock-outline" };
 const OPEN_TAB = { id: "openings", name: "Doors & windows", icon: "mdi:window-open-variant" };
-const HUMID_TAB = { id: "humidity", name: "Humidity", icon: "mdi:water-percent" };
-const AWAY_TAB = { id: "away", name: "Away Protection", icon: "mdi:shield-home-outline" };
-const EXTRA_TABS = [SCHEDULE_TAB, OPEN_TAB, HUMID_TAB, AWAY_TAB];
-/** Away Protection numbers that must stay in this order: [setting, smallest distance to the one before]. */
-const AWAY_ORDER = [
-  [["hard_cold", 0], ["cold_start", 1], ["cold_target", 3], ["hot_target", 3], ["hot_start", 3], ["hard_hot", 1]],
-  [["humid_target", 0], ["humid_start", 3], ["hard_humid", 1]],
+const PROT_TAB = { id: "protection", name: "Protection", icon: "mdi:shield-home-outline" };
+const EXTRA_TABS = [SCHEDULE_TAB, OPEN_TAB, PROT_TAB];
+/** Protection numbers that must stay in this order: [setting, smallest distance to the one before]. */
+const PROT_ORDER = [
+  [["cold_start", 0], ["cold_target", 3], ["hot_target", 3], ["hot_start", 3]],
+  [["humid_target", 0], ["humid_start", 3]],
 ];
-/** Rows of the Away Protection tab: name, explanation, steppers [setting, icon, label, unit]. */
-const AWAY_ROWS = [
+/** Rows of the Protection tab: name, explanation, steppers [setting, icon, label, unit]. */
+const PROT_ROWS = [
   ["Too cold", "heat below, until", [["cold_start", "mdi:snowflake-thermometer", "Heat when colder than", "°"], ["cold_target", "mdi:fire", "Heat until", "°"]]],
   ["Too hot", "cool above, until", [["hot_start", "mdi:sun-thermometer", "Cool when hotter than", "°"], ["hot_target", "mdi:snowflake", "Cool until", "°"]]],
   ["Too humid", "dry above, until", [["humid_start", "mdi:water-percent-alert", "Dry when more humid than", "%"], ["humid_target", "mdi:water-check", "Dry until", "%"]]],
-  ["Run and rest", "longest run, then rest", [["max_run_hours", "mdi:timer-alert-outline", "Longest run", "<small>h</small>"], ["rest_hours", "mdi:timer-sand", "Rest between runs", "<small>h</small>"]]],
-  ["Emergency", "below or above: no rest", [["hard_cold", "mdi:snowflake-alert", "Heat at once below", "°"], ["hard_hot", "mdi:fire-alert", "Cool at once above", "°"]]],
-  ["Emergency humidity", "above: no rest", [["hard_humid", "mdi:water-alert", "Dry at once above", "%"]]],
-  ["Starts after", "house empty this long", [["away_hours", "mdi:home-clock-outline", "House empty for", "<small>h</small>"]]],
 ];
-/** Helpers per thermostat for the Doors & windows and Humidity tabs: setting → helper type. */
+/** Helpers per thermostat for the Doors & windows tab: setting → helper type. */
 export const ROOM_SETTINGS = {
   open_pause: "input_boolean", // turn off while a door or window is open
   open_delay: "input_number", // minutes open before turning off
   close_delay: "input_number", // minutes closed before turning back on
-  dry: "input_boolean", // humidity control
-  humid_start: "input_number", // % where drying starts
-  humid_target: "input_number", // % where drying stops
 };
-const HUMID_GAP = 3; // smallest distance between "dry above" and "until"
 const DEFAULTS = {
   title: "Climate Settings",
   icon: "mdi:home-thermometer-outline",
@@ -65,7 +58,8 @@ const DEFAULTS = {
   guest_times_pattern: "input_boolean.climate_{room}_guest_own_times",
   setting_pattern: "climate_{room}_{setting}",
   openings_pattern: "binary_sensor.climate_{room}_openings",
-  away_prefix: "away_protection",
+  protection_prefix: "climate_protection",
+  status_pattern: "input_select.climate_{room}_status", // normal, paused, heating, cooling or drying
   links_entity: "input_text.climate_links",
   min_gap: 2,
   show_current: true,
@@ -313,8 +307,16 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-col
 .info ha-icon { --mdc-icon-size: 15px; flex: none; }
 .info.warn { color: var(--warning-color, #ffa600); }
 .info.dry { color: var(--cd-cool); }
+.info.heat { color: var(--cd-heat); }
+.fls { margin-top: 8px; padding: 8px 12px; border-radius: 12px; background: var(--cd-soft); display: grid; grid-template-columns: auto auto 1fr; gap: 6px 12px; align-items: center; font-size: .78rem; }
+.fl { display: contents; }
+.fl b { font-weight: 500; }
+.fl span { color: var(--cd-muted); font-variant-numeric: tabular-nums; }
+.fl .info { grid-column: auto; justify-content: flex-end; text-align: right; font-size: inherit; }
+.fl .info.warn { color: var(--warning-color, #ffa600); }
+.fl .info.dry { color: var(--cd-cool); }
+.fl .info.heat { color: var(--cd-heat); }
 .row.off .st { opacity: .4; }
-.st.one { grid-column: 2 / -1; justify-self: end; }
 .st.set { --c: var(--primary-color); }
 .st.set .sv { min-width: 50px; white-space: nowrap; }
 .sv small { font-size: .72em; font-weight: 500; opacity: .75; }
@@ -366,6 +368,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-col
   .sv ha-icon { --mdc-icon-size: 18px; }
   .st.set .sv { min-width: 78px; }
   .info { font-size: .88rem; }
+  .fls { font-size: .95rem; padding: 12px 16px; gap: 9px 20px; }
   .info ha-icon { --mdc-icon-size: 18px; }
   .tm { height: 46px; border-radius: 23px; padding: 0 8px 0 14px; gap: 6px; }
   .tm ha-icon { --mdc-icon-size: 19px; }
@@ -584,12 +587,21 @@ class ClimateSettingsCard extends Base {
     return roomIds.some((r) => this._hass.states[this._setId(r, setting)]);
   }
 
-  _awayId(setting) {
-    return `input_number.${this._config.away_prefix}_${setting}`;
+  _protId(setting) {
+    return `input_number.${this._config.protection_prefix}_${setting}`;
   }
 
-  _awaySwitch() {
-    return `input_boolean.${this._config.away_prefix}`;
+  _protSwitch() {
+    return `input_boolean.${this._config.protection_prefix}`;
+  }
+
+  _statusId(room) {
+    return this._config.status_pattern.replaceAll("{room}", room);
+  }
+
+  /** What the automation is doing with a thermostat: normal, paused, heating, cooling or drying. */
+  _status(room) {
+    return this._hass?.states[this._statusId(room)]?.state || "normal";
   }
 
   _openingsId(room) {
@@ -658,8 +670,7 @@ class ClimateSettingsCard extends Base {
       ...c.profiles,
       ...(this._hasTimes(ids) ? [SCHEDULE_TAB] : []),
       ...(this._hasSetting(ids, "open_pause") ? [OPEN_TAB] : []),
-      ...(this._hasSetting(ids, "dry") ? [HUMID_TAB] : []),
-      ...(this._hass.states[this._awaySwitch()] ? [AWAY_TAB] : []),
+      ...(this._hass.states[this._protSwitch()] ? [PROT_TAB] : []),
     ];
     const tabIds = new Set(tabs.map((p) => p.id));
     if (!this._tab || !tabIds.has(this._tab)) {
@@ -670,11 +681,9 @@ class ClimateSettingsCard extends Base {
       c.guest_mode,
       this._linksEntity(),
       "zone.home",
-      this._awaySwitch(),
-      `input_datetime.${c.away_prefix}_away_since`,
-      ...AWAY_ORDER.flat().map(([k]) => this._awayId(k)),
-      ...["max_run_hours", "rest_hours", "away_hours"].map((k) => this._awayId(k)),
-      ...ids.map((r) => `input_select.${c.away_prefix}_${r}_state`),
+      this._protSwitch(),
+      ...PROT_ORDER.flat().map(([k]) => this._protId(k)),
+      ...ids.map((r) => this._statusId(r)),
       ...ids.flatMap((r) => [
         this._room(r).climate,
         this._timeId(r, "day_start"),
@@ -684,7 +693,7 @@ class ClimateSettingsCard extends Base {
         this._ownId(r),
         this._openingsId(r),
         ...this._openings(r),
-        ...[...Object.keys(ROOM_SETTINGS), "paused", "drying"].map((k) => this._setId(r, k)),
+        ...Object.keys(ROOM_SETTINGS).map((k) => this._setId(r, k)),
         ...c.profiles.flatMap((p) => ["low", "high"].map((b) => this._entity(p.id, r, b))),
       ]),
     ].filter(Boolean);
@@ -772,7 +781,7 @@ class ClimateSettingsCard extends Base {
     this._render();
   }
 
-  /** On/off switch of a row on the Doors & windows or Humidity tab. */
+  /** On/off switch of a row on the Doors & windows tab. */
   _toggleSetting(u, setting) {
     const members = this._units[u];
     if (!members) return;
@@ -781,51 +790,42 @@ class ClimateSettingsCard extends Base {
     this._render();
   }
 
-  /** Range of a setting; "dry above" always stays above "until". */
-  _settingLimits(room, setting) {
-    const lim = this._meta(this._setId(room, setting));
-    const other = { humid_start: "humid_target", humid_target: "humid_start" }[setting];
-    const o = other ? this._value(this._setId(room, other)) : NaN;
-    if (!Number.isFinite(o)) return lim;
-    return setting === "humid_start" ? { ...lim, min: Math.max(lim.min, o + HUMID_GAP) } : { ...lim, max: Math.min(lim.max, o - HUMID_GAP) };
-  }
-
   _stepSetting(u, setting, dir) {
     const members = this._units[u];
     if (!members) return;
     const cur = this._value(this._setId(members[0], setting));
     if (!Number.isFinite(cur)) return;
-    const lim = this._settingLimits(members[0], setting);
+    const lim = this._meta(this._setId(members[0], setting));
     const v = Number(Math.min(lim.max, Math.max(lim.min, cur + dir * lim.step)).toFixed(decimals(lim.step)));
     if (v === cur || (dir > 0 && v < cur) || (dir < 0 && v > cur)) return;
     for (const m of members) if (this._hass.states[this._setId(m, setting)]) this._queue(this._setId(m, setting), v);
     this._render();
   }
 
-  /** Range of an Away Protection number, kept in order with its neighbours. */
-  _awayLimits(setting) {
-    const lim = this._meta(this._awayId(setting));
-    const chain = AWAY_ORDER.find((o) => o.some(([k]) => k === setting));
+  /** Range of a Protection number, kept in order with its neighbours. */
+  _protLimits(setting) {
+    const lim = this._meta(this._protId(setting));
+    const chain = PROT_ORDER.find((o) => o.some(([k]) => k === setting));
     if (!chain) return lim;
     const i = chain.findIndex(([k]) => k === setting);
-    const below = i > 0 ? this._value(this._awayId(chain[i - 1][0])) + chain[i][1] : NaN;
-    const above = i < chain.length - 1 ? this._value(this._awayId(chain[i + 1][0])) - chain[i + 1][1] : NaN;
+    const below = i > 0 ? this._value(this._protId(chain[i - 1][0])) + chain[i][1] : NaN;
+    const above = i < chain.length - 1 ? this._value(this._protId(chain[i + 1][0])) - chain[i + 1][1] : NaN;
     return { ...lim, min: Number.isFinite(below) ? Math.max(lim.min, below) : lim.min, max: Number.isFinite(above) ? Math.min(lim.max, above) : lim.max };
   }
 
-  _stepAway(setting, dir) {
-    const id = this._awayId(setting);
+  _stepProt(setting, dir) {
+    const id = this._protId(setting);
     const cur = this._value(id);
     if (!Number.isFinite(cur)) return;
-    const lim = this._awayLimits(setting);
+    const lim = this._protLimits(setting);
     const v = Number(Math.min(lim.max, Math.max(lim.min, cur + dir * lim.step)).toFixed(decimals(lim.step)));
     if (v === cur || (dir > 0 && v < cur) || (dir < 0 && v > cur)) return;
     this._queue(id, v);
     this._render();
   }
 
-  _toggleAway() {
-    this._queue(this._awaySwitch(), !this._on(this._awaySwitch()), 0);
+  _toggleProt() {
+    this._queue(this._protSwitch(), !this._on(this._protSwitch()), 0);
     this._render();
   }
 
@@ -954,10 +954,10 @@ class ClimateSettingsCard extends Base {
         return this._step(u, d.b, Number(d.d));
       case "set":
         return this._stepSetting(u, d.k, Number(d.d));
-      case "astep":
-        return this._stepAway(d.k, Number(d.d));
-      case "atoggle":
-        return this._toggleAway();
+      case "pstep":
+        return this._stepProt(d.k, Number(d.d));
+      case "ptoggle":
+        return this._toggleProt();
       case "toggle":
         return this._toggleSetting(u, d.k);
       case "guest":
@@ -1098,32 +1098,27 @@ class ClimateSettingsCard extends Base {
 
     const schedule = this._tab === SCHEDULE_TAB.id;
     const openings = this._tab === OPEN_TAB.id;
-    const humidity = this._tab === HUMID_TAB.id;
-    const away = this._tab === AWAY_TAB.id;
-    const hint = away
-      ? '<div class="hint">Protects the empty house: if a floor gets too cold, too hot or too humid, heating or AC runs once and then turns off again. Applies to all thermostats.</div>'
+    const protection = this._tab === PROT_TAB.id;
+    const hint = protection
+      ? '<div class="hint">Keeps every floor safe, at home and away. If it gets too cold, too hot or too humid, heating or AC steps in until it is fine again.</div>'
       : openings
       ? '<div class="hint">Turns heating and AC off when a door or window stays open, and back on after everything is closed.</div>'
-      : humidity
-        ? '<div class="hint">When the air is too humid, the AC runs a little longer to dry it. Works while someone is home and the room is warm enough for the AC.</div>'
-        : "";
+      : "";
     const guestSched = schedule && m.guestTimes && this._sched === "guest";
     const sub = schedule && m.guestTimes
       ? `<div class="sub" role="tablist">${[["normal", "Normal", "mdi:home"], ["guest", "Guest Mode", "mdi:account-multiple"]]
           .map(([id, name, icon]) => `<button class="sm${(guestSched ? "guest" : "normal") === id ? " on" : ""}" data-act="sched" data-id="${id}" role="tab"><ha-icon icon="${icon}"></ha-icon>${name}</button>`)
           .join("")}</div>`
       : "";
-    const rows = away ? this._awayRows(m) : m.units.map((u, i) => (schedule ? this._timeRow(u, i, m, guestSched) : openings ? this._openRow(u, i) : humidity ? this._humidRow(u, i) : this._tempRow(u, i, m))).join("");
+    const rows = protection ? this._protRows(m) : m.units.map((u, i) => (schedule ? this._timeRow(u, i, m, guestSched) : openings ? this._openRow(u, i) : this._tempRow(u, i, m))).join("");
     const legend = guestSched
       ? `<div class="legend"><span><ha-icon icon="mdi:weather-sunny"></ha-icon>Day starts</span><span><ha-icon icon="mdi:weather-night"></ha-icon>Guest Night starts</span><span>while Guest Mode is on</span></div>`
       : schedule
         ? `<div class="legend"><span><ha-icon icon="mdi:weather-sunny"></ha-icon>Day starts</span><span><ha-icon icon="mdi:weather-night"></ha-icon>Night starts</span></div>`
-        : away
+        : protection
         ? ""
         : openings
         ? `<div class="legend"><span><ha-icon icon="mdi:door-open"></ha-icon>Open this long: off</span><span><ha-icon icon="mdi:door-closed"></ha-icon>Closed this long: back on</span></div>`
-        : humidity
-        ? `<div class="legend"><span><ha-icon icon="mdi:water-percent-alert"></ha-icon>Dry above</span><span><ha-icon icon="mdi:water-check"></ha-icon>Dry until</span></div>`
         : popup
           ? `<div class="legend"><span class="h"><ha-icon icon="mdi:fire"></ha-icon>Heat to</span><span class="c"><ha-icon icon="mdi:snowflake"></ha-icon>Cool to</span></div>`
           : "";
@@ -1164,8 +1159,9 @@ class ClimateSettingsCard extends Base {
   }
 
   _flagsHtml(unit) {
-    if (unit.some((r) => this._on(this._setId(r, "paused")))) return '<span class="now warn" title="Off because a door or window is open">paused</span>';
-    return unit.some((r) => this._on(this._setId(r, "drying"))) ? '<span class="now">drying</span>' : "";
+    const st = unit.map((r) => this._status(r));
+    if (st.includes("paused")) return '<span class="now warn" title="Off because a door or window is open">paused</span>';
+    return st.includes("drying") ? '<span class="now">drying</span>' : "";
   }
 
   /** Name + on/off switch, two steppers and a status line. */
@@ -1186,56 +1182,57 @@ class ClimateSettingsCard extends Base {
 
   _settingStepper(unit, i, setting, icon, label, suffix) {
     const pend = unit.some((r) => this._pending.has(this._setId(r, setting)));
-    return this._numStepper(this._setId(unit[0], setting), this._settingLimits(unit[0], setting), `data-act="set" data-u="${i}" data-k="${setting}"`, pend, icon, `${esc(this._unitName(unit))}: ${label}`, suffix);
+    return this._numStepper(this._setId(unit[0], setting), this._meta(this._setId(unit[0], setting)), `data-act="set" data-u="${i}" data-k="${setting}"`, pend, icon, `${esc(this._unitName(unit))}: ${label}`, suffix);
   }
 
   /** One -/value/+ control; `data` says what a tap changes. */
-  _numStepper(id, lim, data, pend, icon, label, suffix, cls = "") {
+  _numStepper(id, lim, data, pend, icon, label, suffix) {
     const v = this._value(id);
-    if (!Number.isFinite(v)) return `<div class="st set${cls} miss" title="${esc(id)} not found"><span class="sv">–</span></div>`;
+    if (!Number.isFinite(v)) return `<div class="st set miss" title="${esc(id)} not found"><span class="sv">–</span></div>`;
     const btn = (dir, ic, dis, aria) => `<button class="sb" ${data} data-d="${dir}" aria-label="${label}, ${aria}"${dis ? " disabled" : ""}><ha-icon icon="${ic}"></ha-icon></button>`;
-    return `<div class="st set${cls}" title="${label}">${btn(-1, "mdi:minus", v - lim.step < lim.min - 1e-9, "less")}<span class="sv${pend ? " pend" : ""}"><ha-icon icon="${icon}"></ha-icon>${v.toFixed(decimals(lim.step))}${suffix}</span>${btn(1, "mdi:plus", v + lim.step > lim.max + 1e-9, "more")}</div>`;
+    return `<div class="st set" title="${label}">${btn(-1, "mdi:minus", v - lim.step < lim.min - 1e-9, "less")}<span class="sv${pend ? " pend" : ""}"><ha-icon icon="${icon}"></ha-icon>${v.toFixed(decimals(lim.step))}${suffix}</span>${btn(1, "mdi:plus", v + lim.step > lim.max + 1e-9, "more")}</div>`;
   }
 
-  /** What Away Protection is doing right now, in plain words: [text, style, icon]. */
-  _awayStatus(m, on) {
-    if (!on) return ["Off. The empty house is not protected.", " warn", "mdi:shield-off-outline"];
-    const st = this._hass.states;
-    const p = this._config.away_prefix;
-    const busy = m.rooms
-      .map((r) => [r.name, st[`input_select.${p}_${r.id}_state`]?.state])
-      .filter(([, x]) => ["heating", "cooling", "drying"].includes(x));
-    if (busy.length) return [busy.map(([n, x]) => `${n}: ${x}`).join(" · "), " dry", "mdi:play-circle-outline"];
-    if (num(st["zone.home"]?.state, 0) > 0) return ["Waiting. Someone is home.", "", "mdi:home-account"];
-    if (m.guest) return ["Waiting. Guest Mode is on.", "", "mdi:account-multiple"];
-    const since = num(st[`input_datetime.${p}_away_since`]?.attributes?.timestamp, NaN);
-    const left = since + this._value(this._awayId("away_hours")) * 3600 - Date.now() / 1000;
-    if (left > 0) return [`House empty. Starts watching in ${left > 5400 ? `${Math.round(left / 3600)} h` : `${Math.ceil(left / 60)} min`}.`, "", "mdi:home-clock-outline"];
-    return ["Watching the empty house.", "", "mdi:shield-check-outline"];
+  /** A thermostat's status in plain words: [text, style]. */
+  _statusText(room) {
+    const status = this._status(room);
+    if (status === "paused") return ["paused, door or window open", " warn"];
+    if (status === "heating") return ["was too cold, heating", " heat"];
+    if (status === "cooling") return ["was too hot, cooling", " dry"];
+    if (status === "drying") return ["too humid, drying", " dry"];
+    const climate = this._hass.states[this._room(room).climate];
+    if (!climate || climate.state === "unavailable") return ["not responding", " warn"];
+    if (climate.state !== "off") return ["on, normal", ""];
+    return [num(this._hass.states["zone.home"]?.state, 1) > 0 || this._guest() ? "off" : "off, house empty", ""];
   }
 
-  _awayRows(m) {
-    const sw = this._awaySwitch();
+  _protRows(m) {
+    const sw = this._protSwitch();
     const on = this._on(sw);
-    const [text, cls, icon] = this._awayStatus(m, on);
-    const head = `<div class="row">
-      <div class="rn"><span class="nm">Away Protection</span></div><span></span>
-      <button class="own${on ? " on" : ""}${this._pending.has(sw) ? " pend" : ""}" data-act="atoggle" role="switch" aria-checked="${on}" aria-label="Away Protection"><ha-icon icon="${on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline"}"></ha-icon>${on ? "On" : "Off"}</button>
-      <div class="info${cls}"><ha-icon icon="${icon}"></ha-icon>${esc(text)}</div>
+    const head = `<div class="row${on ? "" : " off"}">
+      <div class="rn"><span class="nm">Protection</span></div><span></span>
+      <button class="own${on ? " on" : ""}${this._pending.has(sw) ? " pend" : ""}" data-act="ptoggle" role="switch" aria-checked="${on}" aria-label="Protection"><ha-icon icon="${on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline"}"></ha-icon>${on ? "On" : "Off"}</button>
     </div>`;
-    return head + AWAY_ROWS.map(([name, sub, steppers]) => `<div class="row${on ? "" : " off"}">
+    const settings = PROT_ROWS.map(([name, sub, steppers]) => `<div class="row${on ? "" : " off"}">
       <div class="rn"><span class="nm">${name}</span><span class="cur">${sub}</span></div>
       ${steppers
-        .map(([k, ic, label, unit]) => this._numStepper(this._awayId(k), this._awayLimits(k), `data-act="astep" data-k="${k}"`, this._pending.has(this._awayId(k)), ic, label, unit, steppers.length === 1 ? " one" : ""))
+        .map(([k, ic, label, unit]) => this._numStepper(this._protId(k), this._protLimits(k), `data-act="pstep" data-k="${k}"`, this._pending.has(this._protId(k)), ic, label, unit))
         .join("")}
     </div>`).join("");
+    const floors = m.rooms.map((r) => {
+      const a = (r.climate && this._hass.states[r.climate]?.attributes) || {};
+      const [text, cls] = this._statusText(r.id);
+      const now = [a.current_temperature != null ? `${esc(a.current_temperature)}°` : "", a.current_humidity != null ? `${esc(a.current_humidity)}%` : ""].filter(Boolean).join(" · ");
+      return `<div class="fl"><b>${esc(r.name)}</b><span>${now}</span><span class="info${cls}">${text}</span></div>`;
+    }).join("");
+    return `${head}${settings}<div class="fls">${floors}</div>`;
   }
 
   _openRow(unit, i) {
     const all = [...new Set(unit.flatMap((r) => this._openings(r)))];
     const open = all.filter((id) => this._hass.states[id]?.state === "on").map((id) => this._hass.states[id].attributes?.friendly_name || id);
     const dead = all.filter((id) => ["unavailable", "unknown", undefined].includes(this._hass.states[id]?.state)).length;
-    const paused = unit.some((r) => this._on(this._setId(r, "paused")));
+    const paused = unit.some((r) => this._status(r) === "paused");
     const names = open.length > 3 ? `${open.slice(0, 3).join(", ")} +${open.length - 3}` : open.join(", ");
     let info;
     if (!all.length) info = `<div class="info"><ha-icon icon="mdi:information-outline"></ha-icon>No door or window sensors here yet</div>`;
@@ -1244,24 +1241,6 @@ class ClimateSettingsCard extends Base {
     return this._settingRow(unit, i, "open_pause", [
       ["open_delay", "mdi:door-open", "Minutes open before turning off", "<small>min</small>"],
       ["close_delay", "mdi:door-closed", "Minutes closed before turning back on", "<small>min</small>"],
-    ], info);
-  }
-
-  _humidRow(unit, i) {
-    const parts = unit
-      .map((id) => {
-        const r = this._room(id);
-        const h = num(r.climate && this._hass.states[r.climate]?.attributes?.current_humidity, NaN);
-        return { name: r.name, h, high: h >= this._value(this._setId(id, "humid_start")), drying: this._on(this._setId(id, "drying")) };
-      })
-      .filter((x) => Number.isFinite(x.h));
-    const drying = parts.some((x) => x.drying);
-    const high = parts.some((x) => x.high);
-    const now = parts.map((x) => `${unit.length > 1 ? `${esc(x.name)} ` : ""}${x.h}%`).join(" · ");
-    const info = `<div class="info${drying ? " dry" : high ? " warn" : ""}"><ha-icon icon="${drying ? "mdi:snowflake" : "mdi:water-percent"}"></ha-icon>${now ? `Now ${now}${drying ? ", drying with the AC" : high ? ", too humid" : ""}` : "No humidity reading"}</div>`;
-    return this._settingRow(unit, i, "dry", [
-      ["humid_start", "mdi:water-percent-alert", "Dry above", "%"],
-      ["humid_target", "mdi:water-check", "Dry until", "%"],
     ], info);
   }
 

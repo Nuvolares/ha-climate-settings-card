@@ -12,40 +12,16 @@ climate_basement_guest_own_times:
   name: Climate – Basement own guest times
   icon: mdi:account-clock
 
-# Doors & windows / Humidity tabs. *_paused and *_drying are set by the automations.
+# Doors & windows and Protection tabs
 climate_living_room_open_pause:
   name: Climate – Living Room pause when a door or window is open
   icon: mdi:window-open-variant
-climate_living_room_paused:
-  name: Climate – Living Room paused now
-  icon: mdi:pause-circle-outline
-climate_living_room_dry:
-  name: Climate – Living Room humidity control
-  icon: mdi:water-percent
-climate_living_room_drying:
-  name: Climate – Living Room drying now
-  icon: mdi:water-minus
 climate_bedroom_open_pause:
   name: Climate – Bedroom pause when a door or window is open
   icon: mdi:window-open-variant
-climate_bedroom_paused:
-  name: Climate – Bedroom paused now
-  icon: mdi:pause-circle-outline
-climate_bedroom_dry:
-  name: Climate – Bedroom humidity control
-  icon: mdi:water-percent
-climate_bedroom_drying:
-  name: Climate – Bedroom drying now
-  icon: mdi:water-minus
 climate_basement_open_pause:
   name: Climate – Basement pause when a door or window is open
   icon: mdi:window-open-variant
-climate_basement_paused:
-  name: Climate – Basement paused now
-  icon: mdi:pause-circle-outline
-climate_basement_dry:
-  name: Climate – Basement humidity control
-  icon: mdi:water-percent
-climate_basement_drying:
-  name: Climate – Basement drying now
-  icon: mdi:water-minus
+climate_protection:
+  name: Climate Protection
+  icon: mdi:shield-home-outline

@@ -110,7 +110,7 @@ test("config validation", () => {
   assert.throws(() => normalizeConfig({ rooms: "x" }));
   assert.throws(() => normalizeConfig({ display: "huge" }));
   assert.throws(() => normalizeConfig({ profiles: ["schedule"] }));
-  assert.throws(() => normalizeConfig({ profiles: ["openings"] }));
+  assert.throws(() => normalizeConfig({ profiles: ["protection"] }));
   assert.equal(normalizeConfig({}).title, "Climate Settings");
 });
 
@@ -285,11 +285,7 @@ function withGuard(card, extra = {}) {
     st[`input_boolean.climate_${r}_open_pause`] = { state: "on", attributes: {} };
     st[`input_number.climate_${r}_open_delay`] = n(5, 1, 60);
     st[`input_number.climate_${r}_close_delay`] = n(2, 0, 60);
-    st[`input_boolean.climate_${r}_paused`] = { state: "off", attributes: {} };
-    st[`input_boolean.climate_${r}_dry`] = { state: "on", attributes: {} };
-    st[`input_number.climate_${r}_humid_start`] = n(60, 40, 80);
-    st[`input_number.climate_${r}_humid_target`] = n(55, 35, 75);
-    st[`input_boolean.climate_${r}_drying`] = { state: "off", attributes: {} };
+    st[`input_select.climate_${r}_status`] = { state: "normal", attributes: {} };
     st[`climate.${r}_thermostat`].attributes.current_humidity = 50;
   }
   st["binary_sensor.back_door"] = { state: "off", attributes: { friendly_name: "Back <Door>" } };
@@ -298,12 +294,10 @@ function withGuard(card, extra = {}) {
   return card;
 }
 
-test("the new tabs only show when their helpers exist", () => {
-  assert.doesNotMatch(makeCard()._panelHtml(makeCard()._model(), true), /data-id="(openings|humidity)"/);
+test("the doors & windows tab only shows when its helpers exist", () => {
+  assert.doesNotMatch(makeCard()._panelHtml(makeCard()._model(), true), /data-id="openings"/);
   const card = withGuard(makeCard());
-  const html = card._panelHtml(card._model(), true);
-  assert.match(html, /data-id="openings"/);
-  assert.match(html, /data-id="humidity"/);
+  assert.match(card._panelHtml(card._model(), true), /data-id="openings"/);
 });
 
 test("doors & windows tab: status per thermostat", () => {
@@ -314,7 +308,7 @@ test("doors & windows tab: status per thermostat", () => {
   assert.match(html, /No door or window sensors here yet/);
   assert.match(html, /5<small>min/);
   card.hass.states["binary_sensor.back_door"].state = "on";
-  card.hass.states["input_boolean.climate_living_room_paused"].state = "on";
+  card.hass.states["input_select.climate_living_room_status"].state = "paused";
   html = card._panelHtml(card._model(), true);
   assert.match(html, /Paused\. Open: Back &lt;Door&gt;/);
   assert.ok(card._watch.includes("binary_sensor.back_door"));
@@ -336,23 +330,10 @@ test("delay steppers and switches write to every linked thermostat", async () =>
   assert.ok(!c.some((x) => String(x[2].entity_id).includes("living_room")));
 });
 
-test("humidity tab: reading, warning and gap between the two limits", async () => {
-  const card = withGuard(makeCard());
-  card._tab = "humidity";
-  card.hass.states["climate.basement_thermostat"].attributes.current_humidity = 66;
-  const html = card._panelHtml(card._model(), true);
-  assert.match(html, /Now 50%</);
-  assert.match(html, /Now 66%, too humid/);
-  card._pending.set("input_number.climate_living_room_humid_target", 57);
-  card._stepSetting(0, "humid_start", -1); // 60 → 59 would be closer than 3
-  await tick();
-  assert.equal(card.hass.calls.length, 0);
-});
-
-test("linking copies the door/window and humidity settings", async () => {
+test("linking copies the door/window settings", async () => {
   const card = withGuard(makeCard());
   card.hass.states["input_number.climate_bedroom_open_delay"].state = "12";
-  card.hass.states["input_boolean.climate_bedroom_dry"].state = "off";
+  card.hass.states["input_boolean.climate_bedroom_open_pause"].state = "off";
   card._model();
   card._pick(1);
   card._pick(2);
@@ -360,55 +341,56 @@ test("linking copies the door/window and humidity settings", async () => {
   await tick();
   const c = card.hass.calls;
   assert.ok(c.some((x) => x[2].entity_id === "input_number.climate_basement_open_delay" && x[2].value === 12));
-  assert.ok(c.some((x) => x[1] === "turn_off" && x[2].entity_id === "input_boolean.climate_basement_dry"));
+  assert.ok(c.some((x) => x[1] === "turn_off" && x[2].entity_id === "input_boolean.climate_basement_open_pause"));
 });
 
-const AWAY = { cold_start: [50, 35, 65], cold_target: [58, 40, 70], hot_start: [85, 75, 100], hot_target: [78, 65, 90], humid_start: [65, 50, 85], humid_target: [50, 35, 70], hard_cold: [45, 32, 60], hard_hot: [90, 80, 110], hard_humid: [70, 55, 95], rest_hours: [24, 1, 168], max_run_hours: [4, 1, 12], away_hours: [24, 1, 168] };
-function withAway(card, { on = "on", home = "0", emptyHours = 48 } = {}) {
+const PROT = { cold_start: [50, 35, 65], cold_target: [58, 40, 70], hot_start: [85, 75, 100], hot_target: [78, 65, 90], humid_start: [60, 40, 80], humid_target: [55, 35, 75] };
+function withProt(card, { on = "on", home = "1", status = {} } = {}) {
+  withGuard(card);
   const st = card.hass.states;
-  st["input_boolean.away_protection"] = { state: on, attributes: {} };
+  st["input_boolean.climate_protection"] = { state: on, attributes: {} };
   st["zone.home"] = { state: home, attributes: {} };
-  st["input_datetime.away_protection_away_since"] = { state: "x", attributes: { timestamp: Date.now() / 1000 - emptyHours * 3600 } };
-  for (const [k, [v, min, max]] of Object.entries(AWAY)) st[`input_number.away_protection_${k}`] = { state: String(v), attributes: { min, max, step: 1 } };
-  for (const r of ROOMS) st[`input_select.away_protection_${r}_state`] = { state: "idle", attributes: {} };
-  card._tab = "away";
+  for (const [k, [v, min, max]] of Object.entries(PROT)) st[`input_number.climate_protection_${k}`] = { state: String(v), attributes: { min, max, step: 1 } };
+  for (const [r, v] of Object.entries(status)) st[`input_select.climate_${r}_status`].state = v;
+  card._tab = "protection";
   return card;
 }
-const awayHtml = (card) => card._panelHtml(card._model(), true);
+const protHtml = (card) => card._panelHtml(card._model(), true);
 
-test("away tab shows every setting, and only when the helper exists", () => {
-  assert.doesNotMatch(awayHtml(makeCard()), /data-id="away"/);
-  const html = awayHtml(withAway(makeCard()));
-  for (const k of Object.keys(AWAY)) assert.match(html, new RegExp(`data-k="${k}"`));
+test("protection tab shows every setting, and only when the helper exists", () => {
+  assert.doesNotMatch(protHtml(makeCard()), /data-id="protection"/);
+  const html = protHtml(withProt(makeCard()));
+  for (const k of Object.keys(PROT)) assert.match(html, new RegExp(`data-k="${k}"`));
   assert.doesNotMatch(html, /not found/);
+  assert.match(html, /70° · 50%/);
+  assert.match(html, /on, normal/);
 });
 
-test("away tab says what it is doing", () => {
-  assert.match(awayHtml(withAway(makeCard())), /Watching the empty house/);
-  assert.match(awayHtml(withAway(makeCard(), { home: "1" })), /Someone is home/);
-  assert.match(awayHtml(withAway(makeCard({}, { guest: "on" }))), /Guest Mode is on/);
-  assert.match(awayHtml(withAway(makeCard(), { emptyHours: 4 })), /Starts watching in 20 h/);
-  assert.match(awayHtml(withAway(makeCard(), { on: "off" })), /not protected/);
-  const busy = withAway(makeCard());
-  busy.hass.states["input_select.away_protection_basement_state"].state = "drying";
-  assert.match(awayHtml(busy), /Basement: drying/);
+test("protection tab says what each floor is doing", () => {
+  const html = protHtml(withProt(makeCard(), { status: { living_room: "paused", bedroom: "drying", basement: "heating" } }));
+  assert.match(html, /paused, door or window open/);
+  assert.match(html, /too humid, drying/);
+  assert.match(html, /was too cold, heating/);
+  const empty = withProt(makeCard(), { home: "0" });
+  empty.hass.states["climate.bedroom_thermostat"].state = "off";
+  empty.hass.states["climate.basement_thermostat"].state = "unavailable";
+  assert.match(protHtml(empty), /off, house empty/);
+  assert.match(protHtml(empty), /not responding/);
+  assert.ok(empty._watch.includes("input_select.climate_bedroom_status"));
 });
 
-test("away steppers and switch save, and the limits stay in order", async () => {
-  const card = withAway(makeCard());
-  card._stepAway("cold_start", +1);
-  card._stepAway("away_hours", -1);
-  card._toggleAway();
+test("protection steppers and switch save, and the limits stay in order", async () => {
+  const card = withProt(makeCard());
+  card._stepProt("cold_start", +1);
+  card._toggleProt();
   await tick();
   const c = card.hass.calls;
-  assert.ok(c.some((x) => x[2].entity_id === "input_number.away_protection_cold_start" && x[2].value === 51));
-  assert.ok(c.some((x) => x[2].entity_id === "input_number.away_protection_away_hours" && x[2].value === 23));
-  assert.ok(c.some((x) => x[1] === "turn_off" && x[2].entity_id === "input_boolean.away_protection"));
-  assert.deepEqual([card._awayLimits("hot_start").min, card._awayLimits("hot_start").max], [81, 89]);
-  assert.equal(card._awayLimits("humid_start").max, 69);
-  card._pending.set("input_number.away_protection_hard_cold", 50); // emergency can't pass the normal limit (51)
+  assert.ok(c.some((x) => x[2].entity_id === "input_number.climate_protection_cold_start" && x[2].value === 51));
+  assert.ok(c.some((x) => x[1] === "turn_off" && x[2].entity_id === "input_boolean.climate_protection"));
+  assert.equal(card._protLimits("hot_start").min, 81);
+  card._pending.set("input_number.climate_protection_humid_target", 57);
   const before = c.length;
-  card._stepAway("hard_cold", +1);
+  card._stepProt("humid_start", -1); // 59 would be closer than 3 to 57
   await tick();
   assert.equal(c.length, before);
 });

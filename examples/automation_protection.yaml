@@ -1,0 +1,291 @@
+# Append to automations.yaml. Change notify.notify to your phone. Rooms and thermostats are listed under for_each.
+- id: climate_protection
+  alias: Climate – Protection
+  description: 'One place that decides per floor what the thermostat may do. First match wins: 1) too cold or too hot: heat or cool, even with
+    a window open; 2) door or window open too long: off; 3) too humid: dry with the AC; 4) otherwise the normal schedule while someone is home
+    or Guest Mode is on, off when the house is empty. The status of each floor is input_select.climate_<floor>_status. All settings are in the
+    Climate Settings card. Drying rests 1 h (home) or 12 h (empty house) and runs at most 2 h or 4 h.'
+  mode: queued
+  max: 10
+  max_exceeded: silent
+  trace:
+    stored_traces: 30
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.climate_living_room_openings
+    to: 'on'
+    for:
+      minutes: '{{ states(''input_number.climate_living_room_open_delay'') | int(5) }}'
+    id: Living Room open
+  - trigger: state
+    entity_id: binary_sensor.climate_living_room_openings
+    to: 'off'
+    for:
+      minutes: '{{ states(''input_number.climate_living_room_close_delay'') | int(2) }}'
+    id: Living Room closed
+  - trigger: state
+    entity_id: binary_sensor.climate_bedroom_openings
+    to: 'on'
+    for:
+      minutes: '{{ states(''input_number.climate_bedroom_open_delay'') | int(5) }}'
+    id: Bedroom open
+  - trigger: state
+    entity_id: binary_sensor.climate_bedroom_openings
+    to: 'off'
+    for:
+      minutes: '{{ states(''input_number.climate_bedroom_close_delay'') | int(2) }}'
+    id: Bedroom closed
+  - trigger: state
+    entity_id: binary_sensor.climate_basement_openings
+    to: 'on'
+    for:
+      minutes: '{{ states(''input_number.climate_basement_open_delay'') | int(5) }}'
+    id: Basement open
+  - trigger: state
+    entity_id: binary_sensor.climate_basement_openings
+    to: 'off'
+    for:
+      minutes: '{{ states(''input_number.climate_basement_close_delay'') | int(2) }}'
+    id: Basement closed
+  - trigger: state
+    entity_id:
+    - climate.living_room_thermostat
+    - climate.bedroom_thermostat
+    - climate.basement_thermostat
+    to:
+    - heat
+    - cool
+    - heat_cool
+    id: Thermostat turned on
+  - trigger: state
+    entity_id:
+    - input_boolean.climate_protection
+    - input_number.climate_protection_cold_start
+    - input_number.climate_protection_cold_target
+    - input_number.climate_protection_hot_start
+    - input_number.climate_protection_hot_target
+    - input_number.climate_protection_humid_start
+    - input_number.climate_protection_humid_target
+    - input_boolean.climate_living_room_open_pause
+    - input_boolean.climate_bedroom_open_pause
+    - input_boolean.climate_basement_open_pause
+    - input_number.climate_living_room_open_delay
+    - input_number.climate_living_room_close_delay
+    - input_number.climate_bedroom_open_delay
+    - input_number.climate_bedroom_close_delay
+    - input_number.climate_basement_open_delay
+    - input_number.climate_basement_close_delay
+    to: null
+    for:
+      seconds: 5
+    id: Setting changed
+  - trigger: state
+    entity_id:
+    - input_select.climate_living_room_status
+    - input_select.climate_bedroom_status
+    - input_select.climate_basement_status
+    to:
+    - heating
+    - cooling
+    for:
+      hours: 4
+    id: Taking too long
+  - trigger: time_pattern
+    minutes: /5
+    id: Regular check
+  conditions: []
+  actions:
+  - alias: 'Heating or cooling for 4 hours without getting there: tell the phones'
+    if:
+    - condition: trigger
+      id:
+      - Taking too long
+    then:
+    - action: notify.notify
+      continue_on_error: true
+      data:
+        title: Climate problem
+        message: '{{ trigger.to_state.name | replace(''Climate – '', '''') | replace('' status'', '''') }} has been {{ trigger.to_state.state
+          }} for 4 hours and is still not at a safe temperature. The heating or AC may have a problem.'
+        data:
+          push:
+            interruption-level: critical
+  - variables:
+      guest: '{{ is_state(''input_boolean.guest_mode'', ''on'') }}'
+      occ: '{{ states(''zone.home'') | int(0) > 0 or guest }}'
+      unsure: '{{ not occ and (states.zone.home is none or (now() - states.zone.home.last_changed).total_seconds() < 120) }}'
+      prot: '{{ is_state(''input_boolean.climate_protection'', ''on'') }}'
+      cold_start: '{{ states(''input_number.climate_protection_cold_start'') | float(50) }}'
+      cold_target: '{{ states(''input_number.climate_protection_cold_target'') | float(58) }}'
+      hot_start: '{{ states(''input_number.climate_protection_hot_start'') | float(85) }}'
+      hot_target: '{{ states(''input_number.climate_protection_hot_target'') | float(78) }}'
+      humid_start: '{{ states(''input_number.climate_protection_humid_start'') | float(60) }}'
+      humid_target: '{{ states(''input_number.climate_protection_humid_target'') | float(55) }}'
+  - repeat:
+      for_each:
+      - room: living_room
+        name: Living Room
+        climate: climate.living_room_thermostat
+      - room: bedroom
+        name: Bedroom
+        climate: climate.bedroom_thermostat
+      - room: basement
+        name: Basement
+        climate: climate.basement_thermostat
+      sequence:
+      - variables:
+          status: '{{ states(''input_select.climate_'' ~ repeat.item.room ~ ''_status'') }}'
+          status_s: '{{ (now() - states[''input_select.climate_'' ~ repeat.item.room ~ ''_status''].last_changed).total_seconds() if states[''input_select.climate_''
+            ~ repeat.item.room ~ ''_status''] else 0 }}'
+          mode: '{{ states(repeat.item.climate) }}'
+          temp: '{{ state_attr(repeat.item.climate, ''current_temperature'') | float(none) }}'
+          hum: '{{ state_attr(repeat.item.climate, ''current_humidity'') | float(none) }}'
+          low: '{{ state_attr(repeat.item.climate, ''target_temp_low'') | float(none) }}'
+          high: '{{ state_attr(repeat.item.climate, ''target_temp_high'') | float(none) }}'
+          setpoint: '{{ state_attr(repeat.item.climate, ''temperature'') | float(none) }}'
+          open_on: '{{ is_state(''input_boolean.climate_'' ~ repeat.item.room ~ ''_open_pause'', ''on'') }}'
+          opening: '{{ states(''binary_sensor.climate_'' ~ repeat.item.room ~ ''_openings'') }}'
+          opening_s: '{{ (now() - states[''binary_sensor.climate_'' ~ repeat.item.room ~ ''_openings''].last_changed).total_seconds() if states[''binary_sensor.climate_''
+            ~ repeat.item.room ~ ''_openings''] else 0 }}'
+          open_wait: '{{ states(''input_number.climate_'' ~ repeat.item.room ~ ''_open_delay'') | float(5) * 60 - 2 }}'
+          close_wait: '{{ states(''input_number.climate_'' ~ repeat.item.room ~ ''_close_delay'') | float(2) * 60 - 2 }}'
+      - variables:
+          want: |-
+            {% set T = temp is number %}{% set H = hum is number %}
+            {% set can_heat = mode in ['heat', 'heat_cool'] %}{% set can_cool = mode in ['cool', 'heat_cool'] %}
+            {% set still_open = status == 'paused' and not (opening == 'off' and opening_s >= close_wait)
+               and not (opening not in ['on', 'off'] and opening_s >= 600) %}
+            {% set long_open = opening == 'on' and opening_s >= open_wait and mode in ['heat', 'cool', 'heat_cool'] %}
+            {% set goal = high if occ else setpoint %}
+            {% if unsure or mode not in ['off', 'heat', 'cool', 'heat_cool'] or status not in ['normal', 'paused', 'heating', 'cooling', 'drying'] %}wait
+            {% elif prot and status == 'heating' and (not T or temp < cold_target) %}heating
+            {% elif prot and status == 'cooling' and (not T or temp > hot_target) %}cooling
+            {% elif prot and T and temp <= cold_start %}{{ 'normal' if can_heat else 'heating' }}
+            {% elif prot and T and temp >= hot_start %}{{ 'normal' if can_cool else 'cooling' }}
+            {% elif open_on and (still_open or long_open) %}paused
+            {% elif prot and status == 'drying' and H and T and hum > humid_target and mode == ('heat_cool' if occ else 'cool')
+               and status_s < (7200 if occ else 14400) and not (status_s >= 240 and goal is number and temp <= goal) %}drying
+            {% elif prot and status == 'normal' and H and T and hum >= humid_start and opening != 'on'
+               and ((occ and mode == 'heat_cool' and status_s >= 3600 and low is number and temp >= low + 3)
+                 or (not occ and mode == 'off' and status_s >= 43200 and temp >= [68, cold_target + 5] | max)) %}drying
+            {% else %}normal{% endif %}
+      - variables:
+          act: |-
+            {% set schedule_or_off = 'schedule' if occ else 'off' %}
+            {% if want == 'wait' %}none
+            {% elif want == 'paused' %}{{ 'none' if status == 'paused' and mode == 'off' else 'off' }}
+            {% elif want == 'heating' %}{{ 'none' if status == 'heating' and mode in ['heat', 'heat_cool'] else ('schedule' if occ else 'heat') }}
+            {% elif want == 'cooling' %}{{ 'none' if status == 'cooling' and mode in ['cool', 'heat_cool'] else ('schedule' if occ else 'cool') }}
+            {% elif want == status %}none
+            {% elif want == 'drying' %}{{ 'schedule' if occ else 'cool' }}
+            {% elif status == 'drying' and mode == 'off' %}none
+            {% else %}{{ schedule_or_off }}{% endif %}
+          goal_temp: |-
+            {% if want == 'heating' %}{{ cold_target | int }}{% elif want == 'cooling' %}{{ hot_target | int }}
+            {% elif want == 'drying' %}{{ [65, (cold_target + 2) | int, (temp - 4) | int] | max }}{% else %}0{% endif %}
+      - alias: New status
+        if:
+        - condition: template
+          value_template: '{{ want not in [''wait'', status] }}'
+        then:
+        - action: input_select.select_option
+          continue_on_error: true
+          target:
+            entity_id: '{{ ''input_select.climate_'' ~ repeat.item.room ~ ''_status'' }}'
+          data:
+            option: '{{ want }}'
+      - choose:
+        - alias: 'Off'
+          conditions:
+          - condition: template
+            value_template: '{{ act == ''off'' }}'
+          sequence:
+          - action: climate.set_hvac_mode
+            continue_on_error: true
+            target:
+              entity_id: '{{ repeat.item.climate }}'
+            data:
+              hvac_mode: 'off'
+        - alias: Schedule temperatures
+          conditions:
+          - condition: template
+            value_template: '{{ act == ''schedule'' }}'
+          sequence:
+          - action: script.climate_apply_comfort
+            continue_on_error: true
+            data:
+              rooms: '{{ [repeat.item.room] }}'
+        - alias: 'Empty house: heat'
+          conditions:
+          - condition: template
+            value_template: '{{ act == ''heat'' }}'
+          sequence:
+          - action: climate.set_hvac_mode
+            continue_on_error: true
+            target:
+              entity_id: '{{ repeat.item.climate }}'
+            data:
+              hvac_mode: heat
+          - delay: 00:00:05
+          - action: climate.set_temperature
+            continue_on_error: true
+            target:
+              entity_id: '{{ repeat.item.climate }}'
+            data:
+              temperature: '{{ goal_temp }}'
+        - alias: 'Empty house: cool or dry'
+          conditions:
+          - condition: template
+            value_template: '{{ act == ''cool'' }}'
+          sequence:
+          - action: climate.set_hvac_mode
+            continue_on_error: true
+            target:
+              entity_id: '{{ repeat.item.climate }}'
+            data:
+              hvac_mode: cool
+          - delay: 00:00:05
+          - action: climate.set_temperature
+            continue_on_error: true
+            target:
+              entity_id: '{{ repeat.item.climate }}'
+            data:
+              temperature: '{{ goal_temp }}'
+      - alias: 'Status changed: check the thermostat and tell the phones when it matters'
+        if:
+        - condition: template
+          value_template: '{{ want not in [''wait'', status] and act != ''none'' }}'
+        then:
+        - variables:
+            expected: '{{ {''off'': [''off''], ''schedule'': [''heat'', ''cool'', ''heat_cool''], ''heat'': [''heat''], ''cool'': [''cool'']}[act]
+              }}'
+        - wait_template: '{{ states(repeat.item.climate) in expected }}'
+          timeout: 00:00:30
+          continue_on_timeout: true
+        - if:
+          - condition: template
+            value_template: '{{ not wait.completed }}'
+          then:
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: Thermostat did not respond
+              message: '{{ repeat.item.name }} should be {{ ''off'' if act == ''off'' else ''on'' }} ({{ want }}), but it is {{ states(repeat.item.climate)
+                }}. Please check it.'
+              data:
+                push:
+                  interruption-level: time-sensitive
+        - if:
+          - condition: template
+            value_template: '{{ want in [''heating'', ''cooling''] }}'
+          then:
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: Climate Protection
+              message: '{{ repeat.item.name }} is at {{ temp | int }}°F, so it is {{ want }} now.{% set o = expand(''binary_sensor.climate_''
+                ~ repeat.item.room ~ ''_openings'') | selectattr(''state'', ''eq'', ''on'') | map(attribute=''name'') | join('', '') %}{{ '' Still
+                open: '' ~ o ~ ''.'' if o else '''' }}'
+              data:
+                push:
+                  interruption-level: time-sensitive

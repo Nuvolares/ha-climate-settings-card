@@ -22,8 +22,8 @@ climate_apply_comfort:
       - alias: Skip paused or not requested
         if:
         - condition: template
-          value_template: '{{ (not rooms | default([], true) or repeat.item.room in rooms) and not is_state(''input_boolean.climate_'' ~ repeat.item.room
-            ~ ''_paused'', ''on'') }}'
+          value_template: '{{ (not rooms | default([], true) or repeat.item.room in rooms) and not is_state(''input_select.climate_'' ~ repeat.item.room
+            ~ ''_status'', ''paused'') }}'
         then:
         - variables:
             own: '{{ guest and is_state(''input_boolean.climate_'' ~ repeat.item.room ~ ''_guest_own_times'', ''on'') }}'
@@ -40,7 +40,7 @@ climate_apply_comfort:
             t_low: '{{ states(''input_number.climate_'' ~ profile ~ ''_'' ~ repeat.item.room ~ ''_low'') | float(68) }}'
             t_high: '{{ states(''input_number.climate_'' ~ profile ~ ''_'' ~ repeat.item.room ~ ''_high'') | float(76) }}'
             t_now: '{{ state_attr(repeat.item.climate, ''current_temperature'') | float(t_high) }}'
-            drying: '{{ is_state(''input_boolean.climate_'' ~ repeat.item.room ~ ''_drying'', ''on'') }}'
+            drying: '{{ is_state(''input_select.climate_'' ~ repeat.item.room ~ ''_status'', ''drying'') }}'
         - action: climate.set_temperature
           continue_on_error: true
           target:

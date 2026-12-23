@@ -11,18 +11,6 @@ climate_living_room_close_delay:
   max: 60
   step: 1
   unit_of_measurement: min
-climate_living_room_humid_start:
-  name: Climate – Living Room dry above
-  min: 40
-  max: 80
-  step: 1
-  unit_of_measurement: '%'
-climate_living_room_humid_target:
-  name: Climate – Living Room dry until
-  min: 35
-  max: 75
-  step: 1
-  unit_of_measurement: '%'
 climate_bedroom_open_delay:
   name: Climate – Bedroom open for this long before pausing
   min: 1
@@ -35,18 +23,6 @@ climate_bedroom_close_delay:
   max: 60
   step: 1
   unit_of_measurement: min
-climate_bedroom_humid_start:
-  name: Climate – Bedroom dry above
-  min: 40
-  max: 80
-  step: 1
-  unit_of_measurement: '%'
-climate_bedroom_humid_target:
-  name: Climate – Bedroom dry until
-  min: 35
-  max: 75
-  step: 1
-  unit_of_measurement: '%'
 climate_basement_open_delay:
   name: Climate – Basement open for this long before pausing
   min: 1
@@ -59,14 +35,38 @@ climate_basement_close_delay:
   max: 60
   step: 1
   unit_of_measurement: min
-climate_basement_humid_start:
-  name: Climate – Basement dry above
+climate_protection_cold_start:
+  name: Climate Protection heat below
+  min: 35
+  max: 65
+  step: 1
+  unit_of_measurement: °F
+climate_protection_cold_target:
+  name: Climate Protection heat until
+  min: 40
+  max: 70
+  step: 1
+  unit_of_measurement: °F
+climate_protection_hot_start:
+  name: Climate Protection cool above
+  min: 75
+  max: 100
+  step: 1
+  unit_of_measurement: °F
+climate_protection_hot_target:
+  name: Climate Protection cool until
+  min: 65
+  max: 90
+  step: 1
+  unit_of_measurement: °F
+climate_protection_humid_start:
+  name: Climate Protection dry above
   min: 40
   max: 80
   step: 1
   unit_of_measurement: '%'
-climate_basement_humid_target:
-  name: Climate – Basement dry until
+climate_protection_humid_target:
+  name: Climate Protection dry until
   min: 35
   max: 75
   step: 1

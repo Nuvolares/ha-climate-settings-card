@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 — 2026-12-23
+
+- One **Protection** tab replaces the Humidity and Away Protection tabs. The same limits (too cold, too hot, too humid) apply at home and away, and it shows what each floor is doing.
+- One automation (`examples/automation_protection.yaml`) replaces the separate door/window, humidity and away automations. Each thermostat has one status helper: normal, paused, heating, cooling or drying.
+- **Changed helpers:** `input_boolean.climate_protection`, `input_number.climate_protection_*` and `input_select.climate_{room}_status` replace `climate_{room}_dry`, `_humid_*`, `_paused`, `_drying` and `away_protection*`.
+
 ## 0.5.0 — 2026-12-23
 
 - New **Away Protection** tab: switch it on or off and set when an empty house counts as too cold, too hot or too humid, the emergency limits, the longest run, the rest between runs and how long the house must be empty. It also shows what Away Protection is doing now.
