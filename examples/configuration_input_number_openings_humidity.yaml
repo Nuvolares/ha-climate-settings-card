@@ -1,0 +1,73 @@
+# Add to your input_number helpers. New helpers start at their minimum: set them once in the card.
+climate_living_room_open_delay:
+  name: Climate – Living Room open for this long before pausing
+  min: 1
+  max: 60
+  step: 1
+  unit_of_measurement: min
+climate_living_room_close_delay:
+  name: Climate – Living Room closed for this long before resuming
+  min: 0
+  max: 60
+  step: 1
+  unit_of_measurement: min
+climate_living_room_humid_start:
+  name: Climate – Living Room dry above
+  min: 40
+  max: 80
+  step: 1
+  unit_of_measurement: '%'
+climate_living_room_humid_target:
+  name: Climate – Living Room dry until
+  min: 35
+  max: 75
+  step: 1
+  unit_of_measurement: '%'
+climate_bedroom_open_delay:
+  name: Climate – Bedroom open for this long before pausing
+  min: 1
+  max: 60
+  step: 1
+  unit_of_measurement: min
+climate_bedroom_close_delay:
+  name: Climate – Bedroom closed for this long before resuming
+  min: 0
+  max: 60
+  step: 1
+  unit_of_measurement: min
+climate_bedroom_humid_start:
+  name: Climate – Bedroom dry above
+  min: 40
+  max: 80
+  step: 1
+  unit_of_measurement: '%'
+climate_bedroom_humid_target:
+  name: Climate – Bedroom dry until
+  min: 35
+  max: 75
+  step: 1
+  unit_of_measurement: '%'
+climate_basement_open_delay:
+  name: Climate – Basement open for this long before pausing
+  min: 1
+  max: 60
+  step: 1
+  unit_of_measurement: min
+climate_basement_close_delay:
+  name: Climate – Basement closed for this long before resuming
+  min: 0
+  max: 60
+  step: 1
+  unit_of_measurement: min
+climate_basement_humid_start:
+  name: Climate – Basement dry above
+  min: 40
+  max: 80
+  step: 1
+  unit_of_measurement: '%'
+climate_basement_humid_target:
+  name: Climate – Basement dry until
+  min: 35
+  max: 75
+  step: 1
+  unit_of_measurement: '%'

@@ -1,16 +1,15 @@
 climate_apply_comfort:
   alias: Climate – Apply Comfort Temperatures
-  description: >-
-    Sets every thermostat to its Day / Night / Guest Night temperatures
-    (input_number.climate_*), using that thermostat's own Day starts / Night starts
-    times (input_datetime.climate_*). Guest Night replaces Night while Guest Mode is on;
-    a thermostat with "own guest times" switched on then uses its guest_* times.
+  description: Sets every thermostat to its Day / Night / Guest Night temperatures (input_number.climate_*), using that thermostat's own Day starts
+    / Night starts times (input_datetime.climate_*). Guest Night replaces Night while Guest Mode is on; a thermostat with "own guest times" switched
+    on then uses its guest_* times. Skips thermostats that are paused because a door or window is open, and lowers Cool to while humidity control
+    is drying.
   icon: mdi:thermostat-auto
-  mode: restart
+  mode: queued
   sequence:
   - variables:
-      guest: "{{ is_state('input_boolean.guest_mode', 'on') }}"
-      t: "{{ now().strftime('%H:%M') }}"
+      guest: '{{ is_state(''input_boolean.guest_mode'', ''on'') }}'
+      t: '{{ now().strftime(''%H:%M'') }}'
   - repeat:
       for_each:
       - room: living_room
@@ -20,27 +19,45 @@ climate_apply_comfort:
       - room: basement
         climate: climate.basement_thermostat
       sequence:
-      - variables:
-          own: "{{ guest and is_state('input_boolean.climate_' ~ repeat.item.room ~ '_guest_own_times', 'on') }}"
-          n_ds: "{{ states('input_datetime.climate_' ~ repeat.item.room ~ '_day_start')[:5] }}"
-          n_ns: "{{ states('input_datetime.climate_' ~ repeat.item.room ~ '_night_start')[:5] }}"
-          g_ds: "{{ states('input_datetime.climate_' ~ repeat.item.room ~ '_guest_day_start')[:5] }}"
-          g_ns: "{{ states('input_datetime.climate_' ~ repeat.item.room ~ '_guest_night_start')[:5] }}"
-          n_ok: "{{ ':' in n_ds and ':' in n_ns and n_ds | length == 5 and n_ns | length == 5 and n_ds != n_ns }}"
-          g_ok: "{{ ':' in g_ds and ':' in g_ns and g_ds | length == 5 and g_ns | length == 5 and g_ds != g_ns }}"
-          ds: "{{ g_ds if (own and g_ok) else (n_ds if n_ok else '06:00') }}"
-          ns: "{{ g_ns if (own and g_ok) else (n_ns if n_ok else '20:00') }}"
-          is_day: >-
-            {% if ds < ns %}{{ t >= ds and t < ns }}{% else %}{{ t >= ds or t < ns }}{% endif %}
-          profile: "{{ 'day' if is_day else ('guest' if guest else 'night') }}"
-      - action: climate.set_temperature
-        continue_on_error: true
-        target:
-          entity_id: "{{ repeat.item.climate }}"
-        data:
-          hvac_mode: heat_cool
-          target_temp_low: "{{ states('input_number.climate_' ~ profile ~ '_' ~ repeat.item.room ~ '_low') | float(68) }}"
-          target_temp_high: "{{ states('input_number.climate_' ~ profile ~ '_' ~ repeat.item.room ~ '_high') | float(76) }}"
+      - alias: Skip paused or not requested
+        if:
+        - condition: template
+          value_template: '{{ (not rooms | default([], true) or repeat.item.room in rooms) and not is_state(''input_boolean.climate_'' ~ repeat.item.room
+            ~ ''_paused'', ''on'') }}'
+        then:
+        - variables:
+            own: '{{ guest and is_state(''input_boolean.climate_'' ~ repeat.item.room ~ ''_guest_own_times'', ''on'') }}'
+            n_ds: '{{ states(''input_datetime.climate_'' ~ repeat.item.room ~ ''_day_start'')[:5] }}'
+            n_ns: '{{ states(''input_datetime.climate_'' ~ repeat.item.room ~ ''_night_start'')[:5] }}'
+            g_ds: '{{ states(''input_datetime.climate_'' ~ repeat.item.room ~ ''_guest_day_start'')[:5] }}'
+            g_ns: '{{ states(''input_datetime.climate_'' ~ repeat.item.room ~ ''_guest_night_start'')[:5] }}'
+            n_ok: '{{ '':'' in n_ds and '':'' in n_ns and n_ds | length == 5 and n_ns | length == 5 and n_ds != n_ns }}'
+            g_ok: '{{ '':'' in g_ds and '':'' in g_ns and g_ds | length == 5 and g_ns | length == 5 and g_ds != g_ns }}'
+            ds: '{{ g_ds if (own and g_ok) else (n_ds if n_ok else ''06:00'') }}'
+            ns: '{{ g_ns if (own and g_ok) else (n_ns if n_ok else ''20:00'') }}'
+            is_day: '{% if ds < ns %}{{ t >= ds and t < ns }}{% else %}{{ t >= ds or t < ns }}{% endif %}'
+            profile: '{{ ''day'' if is_day else (''guest'' if guest else ''night'') }}'
+            t_low: '{{ states(''input_number.climate_'' ~ profile ~ ''_'' ~ repeat.item.room ~ ''_low'') | float(68) }}'
+            t_high: '{{ states(''input_number.climate_'' ~ profile ~ ''_'' ~ repeat.item.room ~ ''_high'') | float(76) }}'
+            t_now: '{{ state_attr(repeat.item.climate, ''current_temperature'') | float(t_high) }}'
+            drying: '{{ is_state(''input_boolean.climate_'' ~ repeat.item.room ~ ''_drying'', ''on'') }}'
+        - action: climate.set_temperature
+          continue_on_error: true
+          target:
+            entity_id: '{{ repeat.item.climate }}'
+          data:
+            hvac_mode: heat_cool
+            target_temp_low: '{{ t_low }}'
+            target_temp_high: '{{ [t_low + 2, [t_high, t_now - 3] | min] | max if drying else t_high }}'
+  max: 10
+  fields:
+    rooms:
+      name: Only these thermostats
+      description: Room ids, e.g. [basement]. Empty = all.
+      required: false
+      example: '["basement"]'
+      selector:
+        object: {}
 climate_seed_defaults:
   alias: Climate – Reset Temperatures to Defaults
   icon: mdi:numeric

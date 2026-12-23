@@ -11,9 +11,11 @@
  *   input_number.climate_{profile}_{room}_{bound}   bound = low | high
  *   input_datetime.climate_{room}_{edge}            edge  = day_start | night_start
  *   input_text.climate_links                        e.g. "bedroom+basement"
+ *   binary_sensor.climate_{room}_openings           group of the doors and windows on that floor
+ *   {domain}.climate_{room}_{setting}               see ROOM_SETTINGS
  */
 
-const VERSION = "0.3.2";
+const VERSION = "0.4.0";
 const CARD = "climate-settings-card";
 
 export const DEFAULT_PATTERN = "input_number.climate_{profile}_{room}_{bound}";
@@ -24,6 +26,19 @@ export const DEFAULT_PROFILES = [
   { id: "guest", name: "Guest Night", icon: "mdi:account-multiple" },
 ];
 const SCHEDULE_TAB = { id: "schedule", name: "Schedule", icon: "mdi:clock-outline" };
+const OPEN_TAB = { id: "openings", name: "Doors & windows", icon: "mdi:window-open-variant" };
+const HUMID_TAB = { id: "humidity", name: "Humidity", icon: "mdi:water-percent" };
+const EXTRA_TABS = [SCHEDULE_TAB, OPEN_TAB, HUMID_TAB];
+/** Helpers per thermostat for the Doors & windows and Humidity tabs: setting → helper type. */
+export const ROOM_SETTINGS = {
+  open_pause: "input_boolean", // turn off while a door or window is open
+  open_delay: "input_number", // minutes open before turning off
+  close_delay: "input_number", // minutes closed before turning back on
+  dry: "input_boolean", // humidity control
+  humid_start: "input_number", // % where drying starts
+  humid_target: "input_number", // % where drying stops
+};
+const HUMID_GAP = 3; // smallest distance between "dry above" and "until"
 const DEFAULTS = {
   title: "Climate Settings",
   icon: "mdi:home-thermometer-outline",
@@ -32,6 +47,8 @@ const DEFAULTS = {
   entity_pattern: DEFAULT_PATTERN,
   time_pattern: DEFAULT_TIME_PATTERN,
   guest_times_pattern: "input_boolean.climate_{room}_guest_own_times",
+  setting_pattern: "climate_{room}_{setting}",
+  openings_pattern: "binary_sensor.climate_{room}_openings",
   links_entity: "input_text.climate_links",
   min_gap: 2,
   show_current: true,
@@ -160,7 +177,7 @@ export function normalizeConfig(config) {
   const profiles = (config.profiles || DEFAULT_PROFILES).map((p, i) => {
     const prof = typeof p === "string" ? { id: p } : { ...p };
     if (!prof.id) throw new Error(`profiles[${i}] needs an 'id'`);
-    if (prof.id === SCHEDULE_TAB.id) throw new Error("'schedule' can't be used as a profile id");
+    if (EXTRA_TABS.some((t) => t.id === prof.id)) throw new Error(`'${prof.id}' can't be used as a profile id`);
     const known = DEFAULT_PROFILES.find((d) => d.id === prof.id);
     return { name: known?.name || titleCase(prof.id), icon: known?.icon || "mdi:thermostat", ...prof };
   });
@@ -274,6 +291,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-col
 .own { align-self: flex-start; display: flex; align-items: center; gap: 4px; margin-top: 2px; padding: 0 8px 0 4px; height: 22px; border-radius: 11px; font-size: .72rem; color: var(--cd-muted); background: var(--cd-soft); }
 .own ha-icon { --mdc-icon-size: 18px; }
 .own.on { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 14%, transparent); font-weight: 600; }
+.now.warn { background: color-mix(in srgb, var(--warning-color, #ffa600) 20%, transparent); color: var(--warning-color, #ffa600); }
+.info { grid-column: 1 / -1; display: flex; align-items: center; gap: 5px; font-size: .74rem; line-height: 1.3; color: var(--cd-muted); }
+.info ha-icon { --mdc-icon-size: 15px; flex: none; }
+.info.warn { color: var(--warning-color, #ffa600); }
+.info.dry { color: var(--cd-cool); }
+.row.off .st { opacity: .4; }
+.st.set { --c: var(--primary-color); }
+.st.set .sv { min-width: 50px; white-space: nowrap; }
+.sv small { font-size: .72em; font-weight: 500; opacity: .75; }
 .ck { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; color: var(--cd-muted); border-radius: 50%; }
 .ck.on { color: var(--primary-color); }
 .ck ha-icon { --mdc-icon-size: 22px; }
@@ -320,6 +346,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-col
   .sb ha-icon { --mdc-icon-size: 21px; }
   .sv { min-width: 64px; font-size: 1.2rem; gap: 3px; }
   .sv ha-icon { --mdc-icon-size: 18px; }
+  .st.set .sv { min-width: 78px; }
+  .info { font-size: .88rem; }
+  .info ha-icon { --mdc-icon-size: 18px; }
   .tm { height: 46px; border-radius: 23px; padding: 0 8px 0 14px; gap: 6px; }
   .tm ha-icon { --mdc-icon-size: 19px; }
   .tm input { font-size: 1.08rem; width: 7.6em; }
@@ -342,6 +371,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-col
   .sv ha-icon, .sg:not(.ico) ha-icon, .tm ha-icon { display: none; }
   .sb { width: 26px; }
   .sv { min-width: 34px; }
+  .st.set .sv { min-width: 42px; }
+  .sg.ico { flex-basis: 34px; }
   .hd .chip span { display: none; }
   .hd .chip { padding: 0 6px; }
   .tm { padding: 0 6px; }
@@ -522,6 +553,32 @@ class ClimateSettingsCard extends Base {
     return this._pair(room, "day_start", "night_start") || { ds: hhmm(this._config.schedule.day_start), ns: hhmm(this._config.schedule.night_start) };
   }
 
+  _setId(room, setting) {
+    return `${ROOM_SETTINGS[setting] || "input_boolean"}.${this._config.setting_pattern.replaceAll("{room}", room).replaceAll("{setting}", setting)}`;
+  }
+
+  _on(id) {
+    if (this._pending.has(id)) return this._pending.get(id);
+    return this._hass?.states[id]?.state === "on";
+  }
+
+  _hasSetting(roomIds, setting) {
+    return roomIds.some((r) => this._hass.states[this._setId(r, setting)]);
+  }
+
+  _openingsId(room) {
+    return this._config.openings_pattern.replaceAll("{room}", room);
+  }
+
+  /** The door and window sensors that belong to a thermostat (members of its group). */
+  _openings(room) {
+    const id = this._openingsId(room);
+    const g = this._hass?.states[id];
+    if (!g) return [];
+    const m = g.attributes?.entity_id;
+    return Array.isArray(m) ? m : [id];
+  }
+
   _hasGuestTimes(roomIds) {
     return roomIds.some((r) => this._hass.states[this._ownId(r)]);
   }
@@ -571,7 +628,12 @@ class ClimateSettingsCard extends Base {
         return [id, activeProfile(t, guest, ds, ns)];
       }),
     );
-    const tabs = [...c.profiles, ...(this._hasTimes(ids) ? [SCHEDULE_TAB] : [])];
+    const tabs = [
+      ...c.profiles,
+      ...(this._hasTimes(ids) ? [SCHEDULE_TAB] : []),
+      ...(this._hasSetting(ids, "open_pause") ? [OPEN_TAB] : []),
+      ...(this._hasSetting(ids, "dry") ? [HUMID_TAB] : []),
+    ];
     const tabIds = new Set(tabs.map((p) => p.id));
     if (!this._tab || !tabIds.has(this._tab)) {
       const first = ids.length ? active.get(ids[0]) : null;
@@ -587,6 +649,9 @@ class ClimateSettingsCard extends Base {
         this._timeId(r, "guest_day_start"),
         this._timeId(r, "guest_night_start"),
         this._ownId(r),
+        this._openingsId(r),
+        ...this._openings(r),
+        ...[...Object.keys(ROOM_SETTINGS), "paused", "drying"].map((k) => this._setId(r, k)),
         ...c.profiles.flatMap((p) => ["low", "high"].map((b) => this._entity(p.id, r, b))),
       ]),
     ].filter(Boolean);
@@ -674,6 +739,36 @@ class ClimateSettingsCard extends Base {
     this._render();
   }
 
+  /** On/off switch of a row on the Doors & windows or Humidity tab. */
+  _toggleSetting(u, setting) {
+    const members = this._units[u];
+    if (!members) return;
+    const next = !this._on(this._setId(members[0], setting));
+    for (const m of members) if (this._hass.states[this._setId(m, setting)]) this._queue(this._setId(m, setting), next, 0);
+    this._render();
+  }
+
+  /** Range of a setting; "dry above" always stays above "until". */
+  _settingLimits(room, setting) {
+    const lim = this._meta(this._setId(room, setting));
+    const other = { humid_start: "humid_target", humid_target: "humid_start" }[setting];
+    const o = other ? this._value(this._setId(room, other)) : NaN;
+    if (!Number.isFinite(o)) return lim;
+    return setting === "humid_start" ? { ...lim, min: Math.max(lim.min, o + HUMID_GAP) } : { ...lim, max: Math.min(lim.max, o - HUMID_GAP) };
+  }
+
+  _stepSetting(u, setting, dir) {
+    const members = this._units[u];
+    if (!members) return;
+    const cur = this._value(this._setId(members[0], setting));
+    if (!Number.isFinite(cur)) return;
+    const lim = this._settingLimits(members[0], setting);
+    const v = Number(Math.min(lim.max, Math.max(lim.min, cur + dir * lim.step)).toFixed(decimals(lim.step)));
+    if (v === cur || (dir > 0 && v < cur) || (dir < 0 && v > cur)) return;
+    for (const m of members) if (this._hass.states[this._setId(m, setting)]) this._queue(this._setId(m, setting), v);
+    this._render();
+  }
+
   _pick(u) {
     const key = this._units[u]?.[0];
     if (!key) return;
@@ -705,6 +800,13 @@ class ClimateSettingsCard extends Base {
     if (this._hass.states[this._ownId(src)]) {
       const own = this._ownGuest(src);
       for (const m of merged) if (m !== src && this._hass.states[this._ownId(m)]) this._queue(this._ownId(m), own, 0);
+    }
+    for (const [setting, domain] of Object.entries(ROOM_SETTINGS)) {
+      const id = this._setId(src, setting);
+      if (!this._hass.states[id]) continue;
+      const v = domain === "input_boolean" ? this._on(id) : this._value(id);
+      if (typeof v === "number" && !Number.isFinite(v)) continue;
+      for (const m of merged) if (m !== src && this._hass.states[this._setId(m, setting)]) this._queue(this._setId(m, setting), v, 0);
     }
     const groups = this._linkGroups(ids).filter((g) => !g.some((id) => merged.includes(id)));
     groups.push(merged);
@@ -790,6 +892,10 @@ class ClimateSettingsCard extends Base {
         return this._render();
       case "step":
         return this._step(u, d.b, Number(d.d));
+      case "set":
+        return this._stepSetting(u, d.k, Number(d.d));
+      case "toggle":
+        return this._toggleSetting(u, d.k);
       case "guest":
         return this._toggleGuest();
       case "apply":
@@ -921,27 +1027,38 @@ class ClimateSettingsCard extends Base {
     const activeIds = new Set(m.active.values());
     const seg = `<div class="seg" role="tablist">${m.tabs
       .map((p) => {
-        const ico = p.id === SCHEDULE_TAB.id;
+        const ico = EXTRA_TABS.some((t) => t.id === p.id);
         return `<button class="sg${p.id === this._tab ? " on" : ""}${ico ? " ico" : ""}" data-act="tab" data-id="${esc(p.id)}" role="tab" aria-selected="${p.id === this._tab}" title="${esc(p.name)}${activeIds.has(p.id) ? " (in use now)" : ""}"><ha-icon icon="${esc(p.icon)}"></ha-icon>${ico ? "" : `<span>${esc(p.name)}</span>`}${activeIds.has(p.id) ? '<i class="dot"></i>' : ""}</button>`;
       })
       .join("")}</div>`;
 
     const schedule = this._tab === SCHEDULE_TAB.id;
+    const openings = this._tab === OPEN_TAB.id;
+    const humidity = this._tab === HUMID_TAB.id;
+    const hint = openings
+      ? '<div class="hint">Turns heating and AC off when a door or window stays open, and back on after everything is closed.</div>'
+      : humidity
+        ? '<div class="hint">When the air is too humid, the AC runs a little longer to dry it. Works while someone is home and the room is warm enough for the AC.</div>'
+        : "";
     const guestSched = schedule && m.guestTimes && this._sched === "guest";
     const sub = schedule && m.guestTimes
       ? `<div class="sub" role="tablist">${[["normal", "Normal", "mdi:home"], ["guest", "Guest Mode", "mdi:account-multiple"]]
           .map(([id, name, icon]) => `<button class="sm${(guestSched ? "guest" : "normal") === id ? " on" : ""}" data-act="sched" data-id="${id}" role="tab"><ha-icon icon="${icon}"></ha-icon>${name}</button>`)
           .join("")}</div>`
       : "";
-    const rows = m.units.map((u, i) => (schedule ? this._timeRow(u, i, m, guestSched) : this._tempRow(u, i, m))).join("");
+    const rows = m.units.map((u, i) => (schedule ? this._timeRow(u, i, m, guestSched) : openings ? this._openRow(u, i) : humidity ? this._humidRow(u, i) : this._tempRow(u, i, m))).join("");
     const legend = guestSched
       ? `<div class="legend"><span><ha-icon icon="mdi:weather-sunny"></ha-icon>Day starts</span><span><ha-icon icon="mdi:weather-night"></ha-icon>Guest Night starts</span><span>while Guest Mode is on</span></div>`
       : schedule
         ? `<div class="legend"><span><ha-icon icon="mdi:weather-sunny"></ha-icon>Day starts</span><span><ha-icon icon="mdi:weather-night"></ha-icon>Night starts</span></div>`
+        : openings
+        ? `<div class="legend"><span><ha-icon icon="mdi:door-open"></ha-icon>Open this long: off</span><span><ha-icon icon="mdi:door-closed"></ha-icon>Closed this long: back on</span></div>`
+        : humidity
+        ? `<div class="legend"><span><ha-icon icon="mdi:water-percent-alert"></ha-icon>Dry above</span><span><ha-icon icon="mdi:water-check"></ha-icon>Dry until</span></div>`
         : popup
           ? `<div class="legend"><span class="h"><ha-icon icon="mdi:fire"></ha-icon>Heat to</span><span class="c"><ha-icon icon="mdi:snowflake"></ha-icon>Cool to</span></div>`
           : "";
-    return `${head}${seg}${sub}<div class="rows">${rows}</div>${legend}${this._toastHtml()}`;
+    return `${head}${seg}${sub}${hint}<div class="rows">${rows}</div>${legend}${this._toastHtml()}`;
   }
 
   _curHtml(unit) {
@@ -969,11 +1086,78 @@ class ClimateSettingsCard extends Base {
     const { ds, ns } = this._times(unit[0], tab === "guest" ? true : tab === "day" ? m.guest : false);
     const span = tab === "day" ? `${ds}–${ns}` : `${ns}–${ds}`;
     const isNow = m.active.get(unit[0]) === tab;
-    const cur = [this._curHtml(unit), `<span>${span}</span>`].filter(Boolean).join(" · ");
+    const flag = isNow ? this._flagsHtml(unit) : ""; // takes the place of the times, so it fits on a phone
+    const cur = [this._curHtml(unit), flag || `<span>${span}</span>`].filter(Boolean).join(flag ? " " : " · ");
     return `<div class="row">
       <div class="rn">${this._nameHtml(unit)}<span class="cur">${cur}${isNow ? '<span class="now">now</span>' : ""}</span></div>
       ${this._stepper(unit, i, "low")}${this._stepper(unit, i, "high")}
     </div>`;
+  }
+
+  _flagsHtml(unit) {
+    if (unit.some((r) => this._on(this._setId(r, "paused")))) return '<span class="now warn" title="Off because a door or window is open">paused</span>';
+    return unit.some((r) => this._on(this._setId(r, "drying"))) ? '<span class="now">drying</span>' : "";
+  }
+
+  /** Name + on/off switch, two steppers and a status line. */
+  _settingRow(unit, i, toggle, steppers, info) {
+    const id = this._setId(unit[0], toggle);
+    const has = !!this._hass.states[id];
+    const on = has && this._on(id);
+    const pend = unit.some((r) => this._pending.has(this._setId(r, toggle)));
+    const sw = has
+      ? `<button class="own${on ? " on" : ""}${pend ? " pend" : ""}" data-act="toggle" data-k="${toggle}" data-u="${i}" role="switch" aria-checked="${on}" aria-label="${esc(this._unitName(unit))}"><ha-icon icon="${on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline"}"></ha-icon>${on ? "On" : "Off"}</button>`
+      : `<span class="cur">no ${esc(id)}</span>`;
+    return `<div class="row${on ? "" : " off"}">
+      <div class="rn">${this._nameHtml(unit)}${sw}</div>
+      ${steppers.map((s) => this._settingStepper(unit, i, ...s)).join("")}
+      ${info}
+    </div>`;
+  }
+
+  _settingStepper(unit, i, setting, icon, label, suffix) {
+    const id = this._setId(unit[0], setting);
+    const v = this._value(id);
+    if (!Number.isFinite(v)) return `<div class="st set miss" title="${esc(id)} not found"><span class="sv">–</span></div>`;
+    const lim = this._settingLimits(unit[0], setting);
+    const pend = unit.some((r) => this._pending.has(this._setId(r, setting)));
+    const btn = (dir, ic, dis, aria) =>
+      `<button class="sb" data-act="set" data-u="${i}" data-k="${setting}" data-d="${dir}" aria-label="${esc(this._unitName(unit))}: ${label}, ${aria}"${dis ? " disabled" : ""}><ha-icon icon="${ic}"></ha-icon></button>`;
+    return `<div class="st set" title="${label}">${btn(-1, "mdi:minus", v - lim.step < lim.min - 1e-9, "less")}<span class="sv${pend ? " pend" : ""}"><ha-icon icon="${icon}"></ha-icon>${v.toFixed(decimals(lim.step))}${suffix}</span>${btn(1, "mdi:plus", v + lim.step > lim.max + 1e-9, "more")}</div>`;
+  }
+
+  _openRow(unit, i) {
+    const all = [...new Set(unit.flatMap((r) => this._openings(r)))];
+    const open = all.filter((id) => this._hass.states[id]?.state === "on").map((id) => this._hass.states[id].attributes?.friendly_name || id);
+    const dead = all.filter((id) => ["unavailable", "unknown", undefined].includes(this._hass.states[id]?.state)).length;
+    const paused = unit.some((r) => this._on(this._setId(r, "paused")));
+    const names = open.length > 3 ? `${open.slice(0, 3).join(", ")} +${open.length - 3}` : open.join(", ");
+    let info;
+    if (!all.length) info = `<div class="info"><ha-icon icon="mdi:information-outline"></ha-icon>No door or window sensors here yet</div>`;
+    else if (open.length || paused) info = `<div class="info warn"><ha-icon icon="${paused ? "mdi:pause-circle-outline" : "mdi:window-open-variant"}"></ha-icon>${paused ? "Paused. " : ""}${open.length ? `Open: ${esc(names)}` : "All closed, back on soon"}</div>`;
+    else info = `<div class="info"><ha-icon icon="mdi:check-circle-outline"></ha-icon>All closed (${all.length} sensor${all.length > 1 ? "s" : ""}${dead ? `, ${dead} not responding` : ""})</div>`;
+    return this._settingRow(unit, i, "open_pause", [
+      ["open_delay", "mdi:door-open", "Minutes open before turning off", "<small>min</small>"],
+      ["close_delay", "mdi:door-closed", "Minutes closed before turning back on", "<small>min</small>"],
+    ], info);
+  }
+
+  _humidRow(unit, i) {
+    const parts = unit
+      .map((id) => {
+        const r = this._room(id);
+        const h = num(r.climate && this._hass.states[r.climate]?.attributes?.current_humidity, NaN);
+        return { name: r.name, h, high: h >= this._value(this._setId(id, "humid_start")), drying: this._on(this._setId(id, "drying")) };
+      })
+      .filter((x) => Number.isFinite(x.h));
+    const drying = parts.some((x) => x.drying);
+    const high = parts.some((x) => x.high);
+    const now = parts.map((x) => `${unit.length > 1 ? `${esc(x.name)} ` : ""}${x.h}%`).join(" · ");
+    const info = `<div class="info${drying ? " dry" : high ? " warn" : ""}"><ha-icon icon="${drying ? "mdi:snowflake" : "mdi:water-percent"}"></ha-icon>${now ? `Now ${now}${drying ? ", drying with the AC" : high ? ", too humid" : ""}` : "No humidity reading"}</div>`;
+    return this._settingRow(unit, i, "dry", [
+      ["humid_start", "mdi:water-percent-alert", "Dry above", "%"],
+      ["humid_target", "mdi:water-check", "Dry until", "%"],
+    ], info);
   }
 
   _stepper(unit, i, bound) {

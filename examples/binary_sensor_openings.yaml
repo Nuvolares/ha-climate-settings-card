@@ -1,0 +1,8 @@
+# One group per thermostat with the doors and windows on its floor.
+# Easier in the UI: Settings > Devices & services > Helpers > Create > Group > Binary sensor group.
+binary_sensor:
+  - platform: group
+    name: Climate Living Room Openings
+    entities:
+      - binary_sensor.front_door
+      - binary_sensor.back_door

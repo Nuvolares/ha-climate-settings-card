@@ -110,6 +110,7 @@ test("config validation", () => {
   assert.throws(() => normalizeConfig({ rooms: "x" }));
   assert.throws(() => normalizeConfig({ display: "huge" }));
   assert.throws(() => normalizeConfig({ profiles: ["schedule"] }));
+  assert.throws(() => normalizeConfig({ profiles: ["openings"] }));
   assert.equal(normalizeConfig({}).title, "Climate Settings");
 });
 
@@ -274,4 +275,90 @@ test("names are escaped", () => {
   const html = card._panelHtml(card._model(), true);
   assert.ok(!html.includes("<b>x</b>"));
   assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
+});
+
+/** Adds the Doors & windows and Humidity helpers; `extra` overrides states. */
+function withGuard(card, extra = {}) {
+  const st = card.hass.states;
+  const n = (v, min, max) => ({ state: String(v), attributes: { min, max, step: 1 } });
+  for (const r of ROOMS) {
+    st[`input_boolean.climate_${r}_open_pause`] = { state: "on", attributes: {} };
+    st[`input_number.climate_${r}_open_delay`] = n(5, 1, 60);
+    st[`input_number.climate_${r}_close_delay`] = n(2, 0, 60);
+    st[`input_boolean.climate_${r}_paused`] = { state: "off", attributes: {} };
+    st[`input_boolean.climate_${r}_dry`] = { state: "on", attributes: {} };
+    st[`input_number.climate_${r}_humid_start`] = n(60, 40, 80);
+    st[`input_number.climate_${r}_humid_target`] = n(55, 35, 75);
+    st[`input_boolean.climate_${r}_drying`] = { state: "off", attributes: {} };
+    st[`climate.${r}_thermostat`].attributes.current_humidity = 50;
+  }
+  st["binary_sensor.back_door"] = { state: "off", attributes: { friendly_name: "Back <Door>" } };
+  st["binary_sensor.climate_living_room_openings"] = { state: "off", attributes: { entity_id: ["binary_sensor.back_door"] } };
+  Object.assign(st, extra);
+  return card;
+}
+
+test("the new tabs only show when their helpers exist", () => {
+  assert.doesNotMatch(makeCard()._panelHtml(makeCard()._model(), true), /data-id="(openings|humidity)"/);
+  const card = withGuard(makeCard());
+  const html = card._panelHtml(card._model(), true);
+  assert.match(html, /data-id="openings"/);
+  assert.match(html, /data-id="humidity"/);
+});
+
+test("doors & windows tab: status per thermostat", () => {
+  const card = withGuard(makeCard());
+  card._tab = "openings";
+  let html = card._panelHtml(card._model(), true);
+  assert.match(html, /All closed \(1 sensor\)/);
+  assert.match(html, /No door or window sensors here yet/);
+  assert.match(html, /5<small>min/);
+  card.hass.states["binary_sensor.back_door"].state = "on";
+  card.hass.states["input_boolean.climate_living_room_paused"].state = "on";
+  html = card._panelHtml(card._model(), true);
+  assert.match(html, /Paused\. Open: Back &lt;Door&gt;/);
+  assert.ok(card._watch.includes("binary_sensor.back_door"));
+  card._tab = card._model().active.get("living_room"); // only on the profile in use now
+  assert.match(card._panelHtml(card._model(), true), />paused</);
+});
+
+test("delay steppers and switches write to every linked thermostat", async () => {
+  const card = withGuard(makeCard({}, { links: "bedroom+basement" }));
+  card._model();
+  card._stepSetting(1, "open_delay", +1);
+  card._toggleSetting(1, "open_pause");
+  await tick();
+  const c = card.hass.calls;
+  for (const r of ["bedroom", "basement"]) {
+    assert.ok(c.some((x) => x[1] === "set_value" && x[2].entity_id === `input_number.climate_${r}_open_delay` && x[2].value === 6));
+    assert.ok(c.some((x) => x[1] === "turn_off" && x[2].entity_id === `input_boolean.climate_${r}_open_pause`));
+  }
+  assert.ok(!c.some((x) => String(x[2].entity_id).includes("living_room")));
+});
+
+test("humidity tab: reading, warning and gap between the two limits", async () => {
+  const card = withGuard(makeCard());
+  card._tab = "humidity";
+  card.hass.states["climate.basement_thermostat"].attributes.current_humidity = 66;
+  const html = card._panelHtml(card._model(), true);
+  assert.match(html, /Now 50%</);
+  assert.match(html, /Now 66%, too humid/);
+  card._pending.set("input_number.climate_living_room_humid_target", 57);
+  card._stepSetting(0, "humid_start", -1); // 60 → 59 would be closer than 3
+  await tick();
+  assert.equal(card.hass.calls.length, 0);
+});
+
+test("linking copies the door/window and humidity settings", async () => {
+  const card = withGuard(makeCard());
+  card.hass.states["input_number.climate_bedroom_open_delay"].state = "12";
+  card.hass.states["input_boolean.climate_bedroom_dry"].state = "off";
+  card._model();
+  card._pick(1);
+  card._pick(2);
+  await card._linkPicked();
+  await tick();
+  const c = card.hass.calls;
+  assert.ok(c.some((x) => x[2].entity_id === "input_number.climate_basement_open_delay" && x[2].value === 12));
+  assert.ok(c.some((x) => x[1] === "turn_off" && x[2].entity_id === "input_boolean.climate_basement_dry"));
 });

@@ -19,6 +19,8 @@ The card only edits Home Assistant helpers. A script (example included) applies 
   - Guest Mode toggle and an "Apply now" button.
   - On phones the popup opens as a bottom sheet.
 - **Guest Mode times:** on the Schedule tab, switch to "Guest Mode" and decide per thermostat: "Same as normal" or "Own guest times".
+- **Doors & windows:** turn a thermostat off when a door or window on its floor stays open, and back on after everything is closed. Both delays are set in the card.
+- **Humidity:** let the AC dry the air when it gets too humid, for example from 60% down to 55%.
 - **Linking:** the 🔗 button shows checkboxes. Pick two or more thermostats and press "Link selected". The first one's temperatures and times are copied to the others. The links are stored in a text helper, so every device sees the same thing.
 - Follows your HA theme (light/dark). The version can be shown in the corner with `show_version: true`.
 
@@ -29,6 +31,9 @@ The card only edits Home Assistant helpers. A script (example included) applies 
 | Temperatures | `input_number.climate_{profile}_{room}_low` / `_high` (profile = `day`, `night`, `guest`) |
 | Switch times | `input_datetime.climate_{room}_day_start` / `_night_start` (time only) |
 | Guest Mode times | `input_boolean.climate_{room}_guest_own_times` (on = own times) and `input_datetime.climate_{room}_guest_day_start` / `_guest_night_start` |
+| Doors & windows | `binary_sensor.climate_{room}_openings` (a group of that floor's sensors), `input_boolean.climate_{room}_open_pause`, `input_number.climate_{room}_open_delay` / `_close_delay` (minutes) |
+| Humidity | `input_boolean.climate_{room}_dry`, `input_number.climate_{room}_humid_start` / `_humid_target` (%). The reading comes from the thermostat's `current_humidity` |
+| Set by the automations | `input_boolean.climate_{room}_paused` / `_drying` |
 | Links | `input_text.climate_links` (e.g. `bedroom+basement`) |
 
 `{room}` is the room id, e.g. `living_room`. The name patterns can be changed with `entity_pattern`, `time_pattern` and `links_entity`.
@@ -83,12 +88,21 @@ Without `rooms`, the card finds rooms from the helper names (`input_number.clima
 | `show_version` | `false` | Show the card version in the corner |
 | `entity_pattern` | `input_number.climate_{profile}_{room}_{bound}` | |
 | `time_pattern` | `input_datetime.climate_{room}_{edge}` | |
+| `openings_pattern` | `binary_sensor.climate_{room}_openings` | |
+| `setting_pattern` | `climate_{room}_{setting}` | Names of the Doors & windows and Humidity helpers |
 | `schedule` | `day_start: "06:00"`, `night_start: "20:00"` | Used when a thermostat has no time helpers |
 
 ## How the profile is chosen
 
 For each thermostat: between its *Day starts* and *Night starts* it's on **Day**. Otherwise it's on **Night**, or **Guest Night** while Guest Mode is on.
 While Guest Mode is on, a thermostat with "Own guest times" switched on uses its guest times instead of its normal ones. The example script `examples/scripts.yaml` uses the same rule.
+
+## Doors, windows and humidity
+
+The card only stores the settings. The two automations in `examples/automations_openings_humidity.yaml` do the work, together with the apply script:
+
+- **Doors & windows:** while someone is home or Guest Mode is on, an open door or window turns its thermostat off after the first delay. After everything has been closed for the second delay, the thermostat goes back to the temperatures for that time of day. If a paused room drops to 55 °F, heating comes back on and you get a notification.
+- **Humidity:** above "Dry above", Cool to is lowered by up to 3° (never closer than 2° to Heat to) until "Dry until" is reached. A run lasts at most 2 hours, then rests for 1 hour. If the room is too cool for the AC, nothing happens.
 
 ## Development
 

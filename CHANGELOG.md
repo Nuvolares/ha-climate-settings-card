@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 — 2026-12-23
+
+- New **Doors & windows** tab: per thermostat, turn heating and AC off when a door or window stays open, and back on after it's closed. You set both delays. The tab shows what is open.
+- New **Humidity** tab: per thermostat, let the AC dry the air above one humidity and stop at another. The tab shows the current humidity.
+- "paused" and "drying" badges next to the room on the temperature tabs. Linking thermostats copies the new settings too.
+- The tabs only appear when their helpers exist. Example automations are in `examples/automations_openings_humidity.yaml`; the apply script changed too.
+
 ## 0.3.2
 
 - The tile (show_info: true) now looks and sizes exactly like a Home Assistant tile card: one row, 36px round icon, 14px name, 12px status line, no chevron.
