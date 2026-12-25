@@ -17,7 +17,7 @@
  *   input_select.climate_{room}_status              set by the automation
  */
 
-const VERSION = "0.7.0";
+const VERSION = "0.8.0";
 const CARD = "climate-settings-card";
 
 export const DEFAULT_PATTERN = "input_number.climate_{profile}_{room}_{bound}";
@@ -424,6 +424,72 @@ const POP_CSS = `
 }
 @keyframes fade { from { opacity: 0; } }
 @keyframes sheet { from { transform: translateY(40px); opacity: 0; } }
+`;
+
+/* look: dusk — the same charcoal panels, gold highlights and raised buttons as the Dusk Dashboard card.
+   The Climate Settings and Sprinkler Control cards share this block word for word; keep them the same. */
+const DUSK_CSS = `
+:host {
+  --primary-color: #f2ce78; --accent-color: #c3b2f5; --primary-text-color: #edf1f6; --secondary-text-color: #a9b3bf; --text-primary-color: #2a2112;
+  --divider-color: rgba(255,255,255,.1); --warning-color: #ffb38a; --error-color: #ff8b82; --success-color: #7fd8a4;
+  --cd-heat: #f2a064; --cd-cool: #7ccbe8; --cd-soft: rgba(255,255,255,.07); --cd-card: #303338;
+  --sc-water: #7ccbe8; --sc-soft: rgba(255,255,255,.07); --sc-card: #303338;
+  --dk-panel: linear-gradient(135deg, #46484c, #24262a); --dk-btn: linear-gradient(155deg, rgba(110,113,118,.5), rgba(78,81,86,.5) 42%, rgba(48,50,54,.62));
+  --dk-gold: linear-gradient(105deg, #ffe7a3, #e9c569 55%, #c9a24b); --dk-lift: inset 0 1px 0 rgba(255,255,255,.14), inset 0 -1px 0 rgba(0,0,0,.35), 0 3px 8px rgba(0,0,0,.28);
+  --dk-well: rgba(12,15,20,.36);
+  color: var(--primary-text-color); color-scheme: dark; font-family: "Dusk Sans", "Manrope", system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+}
+ha-card { color: inherit; font-family: inherit; background: var(--dk-panel); border: 1px solid rgba(255,255,255,.11); border-radius: 17px; box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 10px 26px rgba(0,0,0,.28); }
+ha-card:has(> .btn), ha-card:has(> .root > .btn), ha-card:has(> .root > .tile) { background: var(--dk-btn); border: 0; border-radius: 11px; box-shadow: var(--dk-lift); }
+.root:has(> .btn) { height: 100%; }
+.btn { flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 54px; padding: 8px 14px; text-align: left; }
+.btn ha-icon { --mdc-icon-size: 22px; color: #dfe5ec; }
+.btn .tn { font-size: 14px; font-weight: 600; letter-spacing: 0; }
+.btn:hover, .btn:active, .tile:hover { background: rgba(255,255,255,.05); }
+.back { background: rgba(6,9,15,.72); }
+.dlg { background: var(--dk-panel); border: 1px solid rgba(255,255,255,.11); border-radius: 22px; box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 24px 70px rgba(0,0,0,.6); font-family: inherit; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.2) transparent; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #f2ce78; outline-offset: 2px; }
+.hd > ha-icon { color: #f2ce78; }
+.ttl { font-weight: 500; letter-spacing: -.4px; }
+/* tabs and small buttons: raised, gold when chosen */
+.seg { background: none; padding: 0; gap: 8px; margin: 14px 0 10px; }
+.sg, .chip, .sm, .pill, .day, .ib, .sbt, .own { background: var(--dk-btn); box-shadow: var(--dk-lift); color: #dfe5ec; border-radius: 11px; }
+.sg { min-height: 40px; font-weight: 600; }
+.sg.on, .chip.on, .sm.on, .pill.pri, .pill.on, .day.on, .ib.on { background: var(--dk-gold); color: #2a2112; box-shadow: var(--dk-lift); }
+.sg.on .dot { background: #7a5a1d; }
+.sg:hover, .chip:hover, .sm:hover, .pill:not(:disabled):hover, .day:hover, .ib:not(:disabled):hover, .sbt:hover, .own:hover { filter: brightness(1.12); }
+.chip:hover, .ib:not(:disabled):hover { background: var(--dk-btn); }
+.chip.on:hover, .ib.on:not(:disabled):hover { background: var(--dk-gold); }
+.ib { color: #dfe5ec; }
+.ib.x { background: none; box-shadow: none; color: #a9b3bf; }
+.ib.run { color: var(--sc-water); }
+.ib.stop, .ib.stop:not(:disabled):hover { background: linear-gradient(105deg, #ffc3a0, #e58a5c); color: #2c1509; }
+.pill.water { background: linear-gradient(105deg, #a9e2f5, #6cc3e2 60%, #3f9cbd); color: #0f2a35; }
+.sbt { color: #f2ce78; }
+.own.on { background: rgba(242,206,120,.16); color: #ffe69a; }
+/* rows are tiles of their own instead of lines in a list */
+.row, .prog, .hist { border-top: 0; }
+.rows > .row, .zgrid > .row, .prog, .hist { background: var(--dk-btn); box-shadow: var(--dk-lift); border-radius: 13px; margin-top: 8px; padding: 10px 14px; }
+.zgrid > .colh { padding: 0 14px; }
+.colh { text-transform: none; letter-spacing: 0; }
+.nm { font-weight: 600; }
+.nm ha-icon { color: #f2ce78; }
+/* steppers and times sit in a dark well */
+.st, .tm { background: var(--dk-well); border-radius: 11px; box-shadow: inset 0 1px 3px rgba(0,0,0,.4), 0 1px 0 rgba(255,255,255,.06); }
+.sb { border-radius: 11px; }
+.tm input::-webkit-calendar-picker-indicator { filter: none; }
+input.txt, select { background: var(--dk-well); border-radius: 11px; box-shadow: inset 0 1px 3px rgba(0,0,0,.4); }
+select option { background: #303338; color: #edf1f6; }
+.explain, .fls { background: var(--dk-well); border-radius: 13px; }
+.allow { border-radius: 13px; border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); background: linear-gradient(100deg, color-mix(in srgb, var(--c) 22%, transparent), color-mix(in srgb, var(--c) 7%, transparent)); }
+.ft.sticky { background: linear-gradient(180deg, transparent, #2b2d31 35%); }
+.toast { background: #edf1f6; color: #24262a; border-radius: 11px; }
+.toast.bad { background: #ff8b82; color: #2c0d0a; }
+@media (max-width: 600px) { .dlg { border-radius: 22px 22px 0 0; border-width: 1px 0 0; } }
+@container (max-width: 480px) {
+  .seg { gap: 5px; } .sg { min-height: 38px; }
+  .rows > .row, .zgrid > .row, .prog, .hist { padding: 9px 10px; } .zgrid > .colh { padding: 0 10px; }
+}
 `;
 
 /* ------------------------------------------------------------------ */
@@ -1115,7 +1181,7 @@ class ClimateSettingsCard extends Base {
     const full = this._config.display === "full";
     if (!this.shadowRoot) {
       this.attachShadow({ mode: "open" });
-      this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card><div class="root"></div>${this._verHtml()}</ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${CSS}${this._look()}</style><ha-card><div class="root"></div>${this._verHtml()}</ha-card>`;
       this._bindRoot(this.shadowRoot.querySelector(".root"));
     }
     this.shadowRoot.querySelector("ha-card").className = full ? "full" : "t";
@@ -1131,7 +1197,7 @@ class ClimateSettingsCard extends Base {
       host.setAttribute("data-card", CARD);
       host.style.cssText = "position:fixed;inset:0;z-index:1000";
       const sr = host.attachShadow({ mode: "open" });
-      sr.innerHTML = `<style>${CSS}${POP_CSS}</style><div class="back"></div><div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(this._config.title)}"><div class="panel"></div>${this._verHtml()}</div>`;
+      sr.innerHTML = `<style>${CSS}${POP_CSS}${this._look()}</style><div class="back"></div><div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(this._config.title)}"><div class="panel"></div>${this._verHtml()}</div>`;
       sr.querySelector(".back").addEventListener("click", () => this._close());
       this._bindRoot(sr.querySelector(".dlg"));
       document.body.appendChild(host);
@@ -1139,6 +1205,11 @@ class ClimateSettingsCard extends Base {
       this._pop = host;
     }
     return this._pop.shadowRoot.querySelector(".panel");
+  }
+
+  /** Styles of the chosen look; empty = follow the Home Assistant theme. */
+  _look() {
+    return this._config.look === "dusk" ? DUSK_CSS : "";
   }
 
   _verHtml() {
@@ -1456,6 +1527,7 @@ const SCHEMA = [
   { name: "title", selector: { text: {} } },
   { name: "icon", selector: { icon: {} } },
   { name: "display", selector: { select: { mode: "dropdown", options: [{ value: "tile", label: "Tile (opens a popup)" }, { value: "full", label: "Full card" }] } } },
+  { name: "look", selector: { select: { mode: "dropdown", options: [{ value: "theme", label: "Home Assistant theme" }, { value: "dusk", label: "Dusk (charcoal and gold, like the Dusk Dashboard card)" }] } } },
   { name: "show_info", selector: { boolean: {} } },
   { name: "guest_mode", selector: { entity: { domain: "input_boolean" } } },
   { name: "apply_script", selector: { entity: { domain: "script" } } },
@@ -1474,6 +1546,7 @@ const LABELS = {
   title: "Title",
   icon: "Icon",
   display: "Display",
+  look: "Look",
   show_info: "Tile: show profile and temperatures (off = simple button)",
   guest_mode: "Guest mode toggle (optional)",
   apply_script: "Apply script (optional)",
@@ -1516,6 +1589,7 @@ class ClimateSettingsCardEditor extends Base {
       title: DEFAULTS.title,
       icon: DEFAULTS.icon,
       display: DEFAULTS.display,
+      look: "theme",
       show_info: false,
       links_entity: DEFAULTS.links_entity,
       min_gap: DEFAULTS.min_gap,

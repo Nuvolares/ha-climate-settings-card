@@ -472,3 +472,10 @@ test("sensors page: errors keep the choice, non-admins can only look, empty grou
   guest.hass.states["binary_sensor.climate_living_room_openings"] = { state: "unavailable", attributes: {} };
   assert.deepEqual(guest._openings("living_room"), []);
 });
+
+test("look: follows the Home Assistant theme unless Dusk is chosen", () => {
+  const card = makeCard();
+  assert.equal(card._look(), "");
+  card.setConfig({ ...card._config, look: "dusk" });
+  assert.match(card._look(), /--primary-color: #f2ce78/);
+});

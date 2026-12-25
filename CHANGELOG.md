@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0 — 2026-12-25
+
+- New **Look** setting: *Dusk* gives the card and its popup the charcoal panels, gold highlights and raised buttons of the Dusk Dashboard card. The default still follows your Home Assistant theme.
+
 ## 0.7.0 — 2026-12-23
 
 - **Sensors** button on the Doors & windows tab: see which door and window sensors can pause each thermostat, and add or remove them. The choice is saved in the thermostat's group helper, which is created if it doesn't exist. Only administrator accounts can change it.

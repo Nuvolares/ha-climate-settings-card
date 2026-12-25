@@ -77,6 +77,7 @@ Without `rooms`, the card finds rooms from the helper names (`input_number.clima
 | `title` | `Climate Settings` | |
 | `icon` | `mdi:home-thermometer-outline` | |
 | `display` | `tile` | `tile` = button + popup, `full` = everything in the card |
+| `look` | `theme` | `theme` = follow the Home Assistant theme, `dusk` = charcoal panels with gold highlights, matching the [Dusk Dashboard card](https://github.com/Nuvolares/ha-dusk-dashboard) |
 | `show_info` | `false` | Tile only: `true` shows the profile in use and room temperatures instead of a plain button |
 | `guest_mode` | – | `input_boolean` shown as the Guests chip |
 | `apply_script` | – | Script run by "Apply now" |
